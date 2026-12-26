@@ -12,6 +12,7 @@ typedef struct {
     IpcMsgCallback callback;
     void *user_data;
     volatile BOOL running;
+    volatile BOOL drained;   /* client is gone and all its messages were delivered */
     DWORD target_pid;
     char pipe_name[128];
 } IpcServer;

@@ -96,6 +96,22 @@ static const JailAction g_default_jail[HOOK_COUNT] = {
     [HOOK_BCryptGenerateSymmetricKey] = JAIL_LOG,
     [HOOK_BCryptGenerateKeyPair] = JAIL_LOG,
     [HOOK_BCryptImportKey]      = JAIL_LOG,
+
+    // Appended
+    [HOOK_WSARecv] = JAIL_LOG,
+    [HOOK_InitializeSecurityContextA] = JAIL_LOG,
+    [HOOK_InitializeSecurityContextW] = JAIL_LOG,
+    [HOOK_EncryptMessage] = JAIL_LOG,
+    [HOOK_DecryptMessage] = JAIL_LOG,
+    [HOOK_InitSecurityInterfaceA] = JAIL_LOG,
+    [HOOK_InitSecurityInterfaceW] = JAIL_LOG,
+    [HOOK_CertVerifyCertificateChainPolicy] = JAIL_LOG,
+    [HOOK_CertGetCertificateContextProperty] = JAIL_LOG,
+    [HOOK_WinVerifyTrust] = JAIL_LOG,
+    [HOOK_BCryptHashData] = JAIL_LOG,
+    [HOOK_BCryptFinishHash] = JAIL_LOG,
+    [HOOK_BCryptHash] = JAIL_LOG,
+    [HOOK_BCryptVerifySignature] = JAIL_LOG,
 };
 
 #endif

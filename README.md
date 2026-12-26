@@ -7,7 +7,9 @@ Win64 API monitor that hooks a target process using Export Address Table (EAT) a
 ## Features
 
 - **Three-tier hooking** -- bootstrap via LdrLoadDll inline patch, IAT patching for imports, EAT patching for dynamic resolution
-- **60+ monitored APIs** -- file, process, memory, registry, network, HTTP, and crypto operations
+- **80+ monitored APIs** -- file, process, memory, registry, network, HTTP, TLS (Schannel), certificate, signature and crypto operations
+- **Data capture** -- sent and received socket data, TLS plaintext, hash inputs and keys, shown as hex + ASCII (Config -> Buffer Capture)
+- **Assistant control** -- optional local control channel and MCP server, see [docs/ASSISTANT.md](docs/ASSISTANT.md)
 - **Jail system** -- per-hook Allow/Log/Block/Ask policy with pattern-based rules
 - **Colored log output** -- Rich Edit control with per-category coloring and file logging
 - **Built-in tools** -- disassembler with symbol resolution, memory viewer, string scanner, auto memory dump
@@ -27,6 +29,14 @@ remora_hook.exe <target.exe> [args...]
 ```
 
 Or drag and drop an executable onto the Remora window.
+
+Add `--control` as the first argument to let a script or assistant drive Remora ([docs/ASSISTANT.md](docs/ASSISTANT.md)).
+
+### What TLS capture does not see
+
+- TLS libraries linked into the program or shipped as their own DLL (OpenSSL, mbedTLS, BoringSSL): only encrypted socket data is visible
+- Overlapped `WSARecv` calls that finish later: the call is logged as pending, without its data
+- Code that uses direct syscalls or resolved API addresses before the hooks were installed
 
 ## This software uses
 

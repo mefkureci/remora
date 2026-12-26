@@ -68,6 +68,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="main.c" />
+    <ClCompile Include="control.c" />
     <ClCompile Include="logger.c" />
     <ClCompile Include="process.c" />
     <ClCompile Include="memview.c" />

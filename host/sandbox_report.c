@@ -190,8 +190,9 @@ static void sr_render(void) {
 
     if (acc->keys_generated || acc->encrypt_calls || acc->decrypt_calls) {
         int cat_calls = 0;
-        for (int i = HOOK_CryptEncrypt; i <= HOOK_BCryptImportKey; i++)
-            cat_calls += acc->calls_per_hook[i];
+        for (int i = 0; i < (int)HOOK_DEF_COUNT; i++)
+            if (g_hook_defs[i].category == HOOK_CAT_CRYPTO)
+                cat_calls += acc->calls_per_hook[i];
         sr_appendf(SR_COLOR_SECTION, "\n--- Crypto Activity (%d calls) ---\n", cat_calls);
         if (acc->keys_generated)
             sr_appendf(SR_COLOR_NORMAL, "  Keys generated: %d\n", acc->keys_generated);

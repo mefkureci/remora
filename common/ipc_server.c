@@ -29,6 +29,7 @@ static DWORD WINAPI ipc_server_thread(LPVOID param) {
             }
         }
 
+        srv->drained = TRUE;
         DisconnectNamedPipe(srv->hPipe);
     }
     HeapFree(GetProcessHeap(), 0, buffer);

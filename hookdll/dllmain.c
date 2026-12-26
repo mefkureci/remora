@@ -289,7 +289,8 @@ static void send_diag(const char *text) {
 static void hook_already_loaded_dlls(void) {
     const char *target_dlls[] = {
         "kernelbase.dll", "kernel32.dll", "user32.dll", "advapi32.dll",
-        "ws2_32.dll", "wininet.dll", "bcrypt.dll", NULL
+        "ws2_32.dll", "wininet.dll", "bcrypt.dll",
+        "secur32.dll", "crypt32.dll", "wintrust.dll", NULL
     };
 
     for (int i = 0; target_dlls[i]; i++) {

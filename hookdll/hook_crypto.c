@@ -57,6 +57,7 @@ static const char *ntstatus_name(NTSTATUS st) {
     case 0xC0000BBB: return "STATUS_NOT_SUPPORTED";
     case 0xC0000225: return "STATUS_NOT_FOUND";
     case 0xC0009000: return "STATUS_AUTH_TAG_MISMATCH";
+    case 0xC000A000: return "STATUS_INVALID_SIGNATURE";
     case 0xC0000024: return "STATUS_OBJECT_TYPE_MISMATCH";
     default: return NULL;
     }
@@ -397,7 +398,117 @@ static NTSTATUS WINAPI hook_BCryptImportKey(BCRYPT_ALG_HANDLE hAlg, BCRYPT_KEY_H
     return ret;
 }
 
+/* ==================== Hash / signature ==================== */
+
+typedef NTSTATUS (WINAPI *fn_BCryptHashData)(BCRYPT_HASH_HANDLE, PUCHAR, ULONG, ULONG);
+typedef NTSTATUS (WINAPI *fn_BCryptFinishHash)(BCRYPT_HASH_HANDLE, PUCHAR, ULONG, ULONG);
+typedef NTSTATUS (WINAPI *fn_BCryptHash)(BCRYPT_ALG_HANDLE, PUCHAR, ULONG, PUCHAR, ULONG, PUCHAR, ULONG);
+typedef NTSTATUS (WINAPI *fn_BCryptVerifySignature)(BCRYPT_KEY_HANDLE, VOID *, PUCHAR, ULONG, PUCHAR, ULONG, ULONG);
+
+/* Resolve the policy for a call described by `what` (rules, then default, then Ask). */
+static JailAction crypto_policy(DWORD hook_id, const char *what, UINT64 num, void *caller) {
+    JailAction action = RemoraEvalRules(hook_id, "", num);
+    if ((int)action < 0)
+        action = RemoraGetJailRaw(hook_id);
+    if (action == JAIL_ASK)
+        action = RemoraAskJail(hook_id, what, caller);
+    return action;
+}
+
+static void log_crypto_status(DWORD hook_id, void *caller, const char *what, NTSTATUS st) {
+    char buf[320];
+    StringCchPrintfA(buf, sizeof(buf), "%s -> ", what);
+    int pos = (int)strlen(buf);
+    fmt_ntstatus(buf + pos, sizeof(buf) - (size_t)pos, st);
+    send_crypto_log(hook_id, caller, buf);
+}
+
+static NTSTATUS WINAPI hook_BCryptHashData(BCRYPT_HASH_HANDLE hHash, PUCHAR in, ULONG in_len, ULONG flags) {
+    fn_BCryptHashData orig = (fn_BCryptHashData)EatHookGetOriginal(HOOK_BCryptHashData);
+    if (RemoraIsInHook()) return orig(hHash, in, in_len, flags);
+    void *caller = _ReturnAddress();
+    char what[192];
+    StringCchPrintfA(what, sizeof(what), "BCryptHashData(hHash=0x%I64X, %u bytes)", (UINT64)(UINT_PTR)hHash, in_len);
+    JailAction action = crypto_policy(HOOK_BCryptHashData, what, in_len, caller);
+    if (action >= JAIL_BLOCK) return (NTSTATUS)0xC0000001L;
+    NTSTATUS ret = orig(hHash, in, in_len, flags);
+    if (action >= JAIL_LOG) {
+        tls_set_in_hook(1);
+        log_crypto_status(HOOK_BCryptHashData, caller, what, ret);
+        RemoraSendBuffer(HOOK_BCryptHashData, BUFFER_INPUT, in, in_len);
+        tls_set_in_hook(0);
+    }
+    return ret;
+}
+
+static NTSTATUS WINAPI hook_BCryptFinishHash(BCRYPT_HASH_HANDLE hHash, PUCHAR out, ULONG out_len, ULONG flags) {
+    fn_BCryptFinishHash orig = (fn_BCryptFinishHash)EatHookGetOriginal(HOOK_BCryptFinishHash);
+    if (RemoraIsInHook()) return orig(hHash, out, out_len, flags);
+    void *caller = _ReturnAddress();
+    char what[192];
+    StringCchPrintfA(what, sizeof(what), "BCryptFinishHash(hHash=0x%I64X, %u bytes)", (UINT64)(UINT_PTR)hHash, out_len);
+    JailAction action = crypto_policy(HOOK_BCryptFinishHash, what, out_len, caller);
+    if (action >= JAIL_BLOCK) return (NTSTATUS)0xC0000001L;
+    NTSTATUS ret = orig(hHash, out, out_len, flags);
+    if (action >= JAIL_LOG) {
+        tls_set_in_hook(1);
+        log_crypto_status(HOOK_BCryptFinishHash, caller, what, ret);
+        if (ret == 0)
+            RemoraSendBuffer(HOOK_BCryptFinishHash, BUFFER_OUTPUT, out, out_len);
+        tls_set_in_hook(0);
+    }
+    return ret;
+}
+
+static NTSTATUS WINAPI hook_BCryptHash(BCRYPT_ALG_HANDLE hAlg, PUCHAR secret, ULONG secret_len,
+    PUCHAR in, ULONG in_len, PUCHAR out, ULONG out_len) {
+    fn_BCryptHash orig = (fn_BCryptHash)EatHookGetOriginal(HOOK_BCryptHash);
+    if (RemoraIsInHook()) return orig(hAlg, secret, secret_len, in, in_len, out, out_len);
+    void *caller = _ReturnAddress();
+    char what[192];
+    StringCchPrintfA(what, sizeof(what), "BCryptHash(hAlg=0x%I64X, secret=%u, %u bytes)",
+        (UINT64)(UINT_PTR)hAlg, secret_len, in_len);
+    JailAction action = crypto_policy(HOOK_BCryptHash, what, in_len, caller);
+    if (action >= JAIL_BLOCK) return (NTSTATUS)0xC0000001L;
+    NTSTATUS ret = orig(hAlg, secret, secret_len, in, in_len, out, out_len);
+    if (action >= JAIL_LOG) {
+        tls_set_in_hook(1);
+        log_crypto_status(HOOK_BCryptHash, caller, what, ret);
+        RemoraSendBuffer(HOOK_BCryptHash, BUFFER_KEY, secret, secret_len);
+        RemoraSendBuffer(HOOK_BCryptHash, BUFFER_INPUT, in, in_len);
+        if (ret == 0)
+            RemoraSendBuffer(HOOK_BCryptHash, BUFFER_OUTPUT, out, out_len);
+        tls_set_in_hook(0);
+    }
+    return ret;
+}
+
+static NTSTATUS WINAPI hook_BCryptVerifySignature(BCRYPT_KEY_HANDLE hKey, VOID *padding,
+    PUCHAR hash, ULONG hash_len, PUCHAR sig, ULONG sig_len, ULONG flags) {
+    fn_BCryptVerifySignature orig = (fn_BCryptVerifySignature)EatHookGetOriginal(HOOK_BCryptVerifySignature);
+    if (RemoraIsInHook()) return orig(hKey, padding, hash, hash_len, sig, sig_len, flags);
+    void *caller = _ReturnAddress();
+    char what[192];
+    StringCchPrintfA(what, sizeof(what), "BCryptVerifySignature(hKey=0x%I64X, hash=%u bytes, sig=%u bytes)",
+        (UINT64)(UINT_PTR)hKey, hash_len, sig_len);
+    JailAction action = crypto_policy(HOOK_BCryptVerifySignature, what, sig_len, caller);
+    if (action >= JAIL_BLOCK) return (NTSTATUS)0xC000A000L; /* STATUS_INVALID_SIGNATURE */
+    NTSTATUS ret = orig(hKey, padding, hash, hash_len, sig, sig_len, flags);
+    if (action >= JAIL_LOG) {
+        tls_set_in_hook(1);
+        log_crypto_status(HOOK_BCryptVerifySignature, caller, what, ret);
+        RemoraSendBuffer(HOOK_BCryptVerifySignature, BUFFER_INPUT, hash, hash_len);
+        RemoraSendBuffer(HOOK_BCryptVerifySignature, BUFFER_INPUT, sig, sig_len);
+        tls_set_in_hook(0);
+    }
+    return ret;
+}
+
 void RegisterCryptoHooks(void) {
+    g_hook_handlers[HOOK_BCryptHashData] = hook_BCryptHashData;
+    g_hook_handlers[HOOK_BCryptFinishHash] = hook_BCryptFinishHash;
+    g_hook_handlers[HOOK_BCryptHash] = hook_BCryptHash;
+    g_hook_handlers[HOOK_BCryptVerifySignature] = hook_BCryptVerifySignature;
     g_hook_handlers[HOOK_BCryptEncrypt] = hook_BCryptEncrypt;
     g_hook_handlers[HOOK_BCryptDecrypt] = hook_BCryptDecrypt;
     g_hook_handlers[HOOK_CryptEncrypt] = hook_CryptEncrypt;

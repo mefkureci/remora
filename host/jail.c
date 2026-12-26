@@ -44,6 +44,9 @@ static BOOL is_jail_alias(int i) {
     }
 }
 
+C_ASSERT(IDM_JAIL_BASE + HOOK_COUNT * 4 <= IDM_JAIL_COND_BASE);
+C_ASSERT(IDM_JAIL_COND_BASE + HOOK_COUNT <= 1000);
+
 void JailInit(HMENU hJailMenu) {
     g_hMenu = hJailMenu;
     memcpy(g_actions, g_default_jail, sizeof(g_actions));

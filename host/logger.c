@@ -67,7 +67,8 @@ void LoggerAppend(const char *text, COLORREF color) {
         DWORD written;
         WriteFile(g_backingFile, text, (DWORD)strlen(text), &written, NULL);
     }
-    g_total_lines++;
+    for (const char *nl = strchr(text, '\n'); nl; nl = strchr(nl + 1, '\n'))
+        g_total_lines++;
 
     if (g_filter[0] && !strstr(text, g_filter)) {
         LeaveCriticalSection(&g_cs);
@@ -149,7 +150,21 @@ void LoggerFlush(void) {
         g_banner_shown = TRUE;
     }
 
-    for (int i = 0; i < count; i++) {
+    /* Every insertion costs a layout pass, so write runs of one color at once. */
+    char *run = (char *)malloc((size_t)count * sizeof(local[0].text) + 1);
+    for (int i = 0, next; i < count; i = next) {
+        const char *run_text = local[i].text;
+        next = i + 1;
+        if (run) {
+            size_t used = 0;
+            for (next = i; next < count && local[next].color == local[i].color; next++) {
+                size_t n = strlen(local[next].text);
+                memcpy(run + used, local[next].text, n);
+                used += n;
+            }
+            run[used] = 0;
+            run_text = run;
+        }
         int len = GetWindowTextLength(g_hRichEdit);
         SendMessage(g_hRichEdit, EM_SETSEL, len, len);
 
@@ -159,8 +174,9 @@ void LoggerFlush(void) {
         cf.crTextColor = local[i].color;
         SendMessage(g_hRichEdit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
 
-        SendMessage(g_hRichEdit, EM_REPLACESEL, FALSE, (LPARAM)local[i].text);
+        SendMessage(g_hRichEdit, EM_REPLACESEL, FALSE, (LPARAM)run_text);
     }
+    free(run);
 
     if (!should_scroll) {
         int cur_first = (int)SendMessage(g_hRichEdit, EM_GETFIRSTVISIBLELINE, 0, 0);

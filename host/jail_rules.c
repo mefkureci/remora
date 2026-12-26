@@ -351,6 +351,23 @@ static INT_PTR CALLBACK RulesListDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPARAM 
 /* Public API                                                           */
 /* ------------------------------------------------------------------ */
 
+DWORD JailRulesCount(void) { return g_rule_count; }
+
+const JailRule *JailRulesGet(DWORD index) {
+    return index < g_rule_count ? &g_rules[index] : NULL;
+}
+
+BOOL JailRulesAdd(const JailRule *rule) {
+    if (g_rule_count >= JAIL_RULE_MAX) return FALSE;
+    g_rules[g_rule_count++] = *rule;
+    return TRUE;
+}
+
+void JailRulesClear(void) {
+    memset(g_rules, 0, sizeof(g_rules));
+    g_rule_count = 0;
+}
+
 void JailRulesInit(void) {
     char ini_path[MAX_PATH];
     char exe_path[MAX_PATH];

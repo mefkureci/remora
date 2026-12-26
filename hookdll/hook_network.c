@@ -32,6 +32,7 @@ typedef INT (WINAPI *fn_GetAddrInfoExW)(PCWSTR, PCWSTR, DWORD, LPGUID, const ADD
     PADDRINFOEXW*, struct timeval*, LPOVERLAPPED, LPLOOKUPSERVICE_COMPLETION_ROUTINE, LPHANDLE);
 typedef int (WINAPI *fn_closesocket)(SOCKET);
 typedef int (WINAPI *fn_WSAConnect)(SOCKET, const struct sockaddr*, int, LPWSABUF, LPWSABUF, LPQOS, LPQOS);
+typedef int (WINAPI *fn_WSARecv)(SOCKET, LPWSABUF, DWORD, LPDWORD, LPDWORD, LPWSAOVERLAPPED, LPWSAOVERLAPPED_COMPLETION_ROUTINE);
 typedef int (WINAPI *fn_WSASend)(SOCKET, LPWSABUF, DWORD, LPDWORD, DWORD, LPWSAOVERLAPPED, LPWSAOVERLAPPED_COMPLETION_ROUTINE);
 
 static void send_text_log(DWORD hook_id, void *ret_addr, const char *fmt, ...) {
@@ -48,6 +49,16 @@ static void send_text_log(DWORD hook_id, void *ret_addr, const char *fmt, ...) {
     msg.ret_addr = (UINT64)ret_addr;
     msg.extra_len = (DWORD)strlen(buf) + 1;
     IpcClientSend(&g_ipc, &msg, buf, msg.extra_len);
+}
+
+/* Capture the first `total` bytes spread over a WSABUF array. */
+static void send_wsabufs(DWORD hook_id, int buf_type, const WSABUF *bufs, DWORD buf_count, DWORD total) {
+    for (DWORD i = 0; i < buf_count && total > 0; i++) {
+        DWORD n = (bufs[i].len < total) ? bufs[i].len : total;
+        if (bufs[i].buf && n > 0)
+            RemoraSendBuffer(hook_id, buf_type, bufs[i].buf, n);
+        total -= n;
+    }
 }
 
 static void format_sockaddr(const struct sockaddr *addr, int addrlen, char *out, int out_size) {
@@ -212,10 +223,14 @@ static int WINAPI hook_recv(SOCKET s, char *buf, int len, int flags) {
     if (action >= JAIL_BLOCK) return SOCKET_ERROR;
     int ret = orig(s, buf, len, flags);
     if (action >= JAIL_LOG) {
+        int saved_err = WSAGetLastError();
         tls_set_in_hook(1);
         send_text_log(HOOK_recv, _ReturnAddress(),
             "recv(sock=%u, len=%d) -> %d", (DWORD)s, len, ret);
+        if (ret > 0)
+            RemoraSendBuffer(HOOK_recv, BUFFER_OUTPUT, buf, (DWORD)ret);
         tls_set_in_hook(0);
+        WSASetLastError(saved_err);
     }
     return ret;
 }
@@ -236,13 +251,17 @@ static int WINAPI hook_recvfrom(SOCKET s, char *buf, int len, int flags,
     if (action >= JAIL_BLOCK) return SOCKET_ERROR;
     int ret = orig(s, buf, len, flags, from, fromlen);
     if (action >= JAIL_LOG) {
+        int saved_err = WSAGetLastError();
         tls_set_in_hook(1);
         char addr_str[128] = "???";
         if (from && fromlen && *fromlen > 0)
             format_sockaddr(from, *fromlen, addr_str, sizeof(addr_str));
         send_text_log(HOOK_recvfrom, _ReturnAddress(),
             "recvfrom(sock=%u, len=%d, %s) -> %d", (DWORD)s, len, addr_str, ret);
+        if (ret > 0)
+            RemoraSendBuffer(HOOK_recvfrom, BUFFER_OUTPUT, buf, (DWORD)ret);
         tls_set_in_hook(0);
+        WSASetLastError(saved_err);
     }
     return ret;
 }
@@ -426,14 +445,54 @@ static int WINAPI hook_WSASend(SOCKET s, LPWSABUF bufs, DWORD buf_count, LPDWORD
     if (action >= JAIL_BLOCK) return SOCKET_ERROR;
     int ret = orig(s, bufs, buf_count, bytes_sent, flags, overlapped, completion);
     if (action >= JAIL_LOG) {
+        int saved_err = WSAGetLastError();
         tls_set_in_hook(1);
         DWORD sent = (bytes_sent && ret == 0) ? *bytes_sent : 0;
         send_text_log(HOOK_WSASend, _ReturnAddress(),
             "WSASend(sock=%u, %u bufs, %u bytes) -> %d (sent=%u)",
             (DWORD)s, buf_count, total_len, ret, sent);
-        if (ret == 0 && buf_count > 0 && bufs[0].buf && bufs[0].len > 0)
-            RemoraSendBuffer(HOOK_WSASend, BUFFER_INPUT, bufs[0].buf, bufs[0].len);
+        /* WSA_IO_PENDING: queued, but the outgoing data is already in the buffers */
+        if (ret == 0 || saved_err == WSA_IO_PENDING)
+            send_wsabufs(HOOK_WSASend, BUFFER_INPUT, bufs, buf_count, sent ? sent : total_len);
         tls_set_in_hook(0);
+        WSASetLastError(saved_err);
+    }
+    return ret;
+}
+
+static int WINAPI hook_WSARecv(SOCKET s, LPWSABUF bufs, DWORD buf_count, LPDWORD bytes_recvd,
+    LPDWORD flags, LPWSAOVERLAPPED overlapped, LPWSAOVERLAPPED_COMPLETION_ROUTINE completion) {
+    fn_WSARecv orig = (fn_WSARecv)EatHookGetOriginal(HOOK_WSARecv);
+    if (!orig) return SOCKET_ERROR;
+    if (RemoraIsInHook()) return orig(s, bufs, buf_count, bytes_recvd, flags, overlapped, completion);
+    DWORD total_len = 0;
+    for (DWORD i = 0; i < buf_count; i++)
+        total_len += bufs[i].len;
+    JailAction action = RemoraEvalRules(HOOK_WSARecv, "", (UINT64)total_len);
+    if ((int)action < 0)
+        action = RemoraGetJailRaw(HOOK_WSARecv);
+    if (action == JAIL_ASK) {
+        char ask_buf[128];
+        StringCchPrintfA(ask_buf, sizeof(ask_buf), "WSARecv(sock=%u, %u bufs, %u bytes)", (DWORD)s, buf_count, total_len);
+        action = RemoraAskJail(HOOK_WSARecv, ask_buf, _ReturnAddress());
+    }
+    if (action >= JAIL_BLOCK) return SOCKET_ERROR;
+    int ret = orig(s, bufs, buf_count, bytes_recvd, flags, overlapped, completion);
+    if (action >= JAIL_LOG) {
+        int saved_err = WSAGetLastError();
+        tls_set_in_hook(1);
+        /* On overlapped sockets data may arrive after we return; only
+           synchronously completed reads can be captured here. */
+        DWORD got = (bytes_recvd && ret == 0) ? *bytes_recvd : 0;
+        BOOL pending = (ret != 0 && saved_err == WSA_IO_PENDING);
+        send_text_log(HOOK_WSARecv, _ReturnAddress(),
+            "WSARecv(sock=%u, %u bufs, len=%u) -> %d%s",
+            (DWORD)s, buf_count, total_len, ret == 0 ? (int)got : ret,
+            pending ? " (pending, data not captured)" : "");
+        if (got > 0)
+            send_wsabufs(HOOK_WSARecv, BUFFER_OUTPUT, bufs, buf_count, got);
+        tls_set_in_hook(0);
+        WSASetLastError(saved_err);
     }
     return ret;
 }
@@ -450,4 +509,5 @@ void RegisterNetworkHooks(void) {
     g_hook_handlers[HOOK_closesocket] = hook_closesocket;
     g_hook_handlers[HOOK_WSAConnect] = hook_WSAConnect;
     g_hook_handlers[HOOK_WSASend] = hook_WSASend;
+    g_hook_handlers[HOOK_WSARecv] = hook_WSARecv;
 }

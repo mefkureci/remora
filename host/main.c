@@ -27,6 +27,8 @@
 #include "jail_shared.h"
 #include "summary.h"
 #include "sandbox_report.h"
+#include "control.h"
+#include "dasmWnd/dasm_decode.h"
 
 #pragma comment(lib, "comctl32.lib")
 
@@ -66,6 +68,9 @@ static int g_autodump_counter = 0;
 static char g_last_exe[MAX_PATH] = {0};
 static char g_last_args[1024] = {0};
 static SummaryAccumulator g_summary;
+static BOOL g_capture_on_launch = FALSE;  /* set by the control channel */
+static BOOL g_has_exit_code = FALSE;
+static DWORD g_exit_code = 0;
 
 static BOOL g_break_at_oep = TRUE;
 static BOOL g_silence_boring = FALSE;
@@ -562,7 +567,7 @@ static void OnIpcMessage(const IPC_MSG_HEADER *hdr, const void *extra, void *use
     (void)user;
     DWORD extra_len = (extra && hdr->extra_len > 0) ? hdr->extra_len : 0;
     DWORD need = (extra_len > 512) ? extra_len : 512;
-    IpcQueueEntry *entry = (IpcQueueEntry *)malloc(sizeof(IPC_MSG_HEADER) + need);
+    IpcQueueEntry *entry = (IpcQueueEntry *)malloc(sizeof(IPC_MSG_HEADER) + need + 1);
     if (!entry) return;
     memcpy(&entry->hdr, hdr, sizeof(IPC_MSG_HEADER));
     if (extra_len > 0) {
@@ -570,7 +575,11 @@ static void OnIpcMessage(const IPC_MSG_HEADER *hdr, const void *extra, void *use
         entry->extra[extra_len] = 0;
     } else
         entry->extra[0] = 0;
-    PostMessage(g_hWnd, WM_IPC_MSG, 0, (LPARAM)entry);
+    /* A full message queue must slow the target down, not lose events. */
+    while (!PostMessage(g_hWnd, WM_IPC_MSG, 0, (LPARAM)entry)) {
+        if (!g_ipc.running || !IsWindow(g_hWnd)) { free(entry); return; }
+        Sleep(1);
+    }
 }
 
 static void log_to_file(const char *fmt, ...) {
@@ -1085,8 +1094,31 @@ static BOOL PassesCategoryFilter(DWORD hook_id) {
     return TRUE;
 }
 
+/* Classic 16-bytes-per-line hex + ASCII dump of a captured buffer. */
+static void LogHexDump(const BYTE *data, DWORD len) {
+    for (DWORD off = 0; off < len; off += 16) {
+        char line[96];
+        DWORD n = (len - off < 16) ? len - off : 16;
+        int pos = wsprintfA(line, "    %04X  ", off);
+        for (DWORD i = 0; i < 16; i++) {
+            if (i < n) pos += wsprintfA(line + pos, "%02X ", data[off + i]);
+            else { memcpy(line + pos, "   ", 3); pos += 3; }
+        }
+        line[pos++] = ' ';
+        for (DWORD i = 0; i < n; i++) {
+            BYTE c = data[off + i];
+            line[pos++] = (c >= 0x20 && c < 0x7F) ? (char)c : '.';
+        }
+        line[pos++] = '\n';
+        line[pos] = 0;
+        LoggerAppend(line, LOG_COLOR_VERBOSE);
+        log_to_file("%s", line);
+    }
+}
+
 static void ProcessIpcMessage(IpcQueueEntry *entry) {
     IPC_MSG_HEADER *hdr = &entry->hdr;
+    ControlRecordIpc(hdr, entry->extra);
     SummaryAccumulate(&g_summary, hdr, entry->extra,
         (hdr->extra_len > 0) ? hdr->extra_len : 0);
     switch (hdr->msg_type) {
@@ -1192,21 +1224,11 @@ static void ProcessIpcMessage(IpcQueueEntry *entry) {
             const char *name = (hdr->hook_id < HOOK_DEF_COUNT)
                 ? g_hook_defs[hdr->hook_id].api_name : "???";
             if (cap_len > total_len) cap_len = total_len;
-            DWORD show = (cap_len > 32) ? 32 : cap_len;
-            char hex[128];
-            int pos = 0;
-            for (DWORD i = 0; i < show; i++)
-                pos += wsprintfA(hex + pos, "%02X ", data[i]);
-            if (cap_len > show)
-                pos += wsprintfA(hex + pos, "...");
-            if (cap_len < total_len)
-                LoggerAppendFmt(LOG_COLOR_VERBOSE, "  %s %s (%u/%u bytes): %s\n",
-                    name, type_str, cap_len, total_len, hex);
-            else
-                LoggerAppendFmt(LOG_COLOR_VERBOSE, "  %s %s (%u bytes): %s\n",
-                    name, type_str, cap_len, hex);
-            log_to_file("  %s %s (%u/%u bytes): %s\n",
-                name, type_str, cap_len, total_len, hex);
+            LoggerAppendFmt(LOG_COLOR_VERBOSE, "  %s %s (%u/%u bytes):\n",
+                name, type_str, cap_len, total_len);
+            log_to_file("  %s %s (%u/%u bytes):\n",
+                name, type_str, cap_len, total_len);
+            LogHexDump(data, cap_len);
             break;
         }
         case MSG_AUTO_DUMP:
@@ -1273,6 +1295,7 @@ static DWORD WINAPI LaunchThreadProc(LPVOID param) {
             JailSyncConditions(g_jail_shared);
             JailRulesSyncToShared(g_jail_shared);
             g_jail_shared->capture_max_bytes = CAPTURE_DEFAULT_MAX;
+            g_jail_shared->capture_enabled = g_capture_on_launch;
         }
     }
 
@@ -1322,6 +1345,9 @@ static DWORD WINAPI LaunchThreadProc(LPVOID param) {
 
 static void CALLBACK OnProcessExit(PVOID context, BOOLEAN timedOut) {
     (void)context; (void)timedOut;
+    /* Let the pipe thread deliver the target's last messages first. */
+    for (int i = 0; i < 100 && g_ipc.running && !g_ipc.drained; i++)
+        Sleep(10);
     PostMessage(g_hWnd, WM_TARGET_EXIT, 0, 0);
 }
 
@@ -1333,6 +1359,8 @@ static void LaunchTarget(const char *path, const char *args) {
     if (!g_target.hProcess)
         LoggerClear();
     SummaryInit(&g_summary);
+    g_has_exit_code = FALSE;
+    ControlRecordInfo("launch", path);
     ToolbarUpdateIcon(TB_STATE_LOADING);
     EnableStartButton(FALSE);
     LoggerAppendFmt(LOG_COLOR_INFO, "[*] Starting program: %s\n", path);
@@ -1461,6 +1489,350 @@ static INT_PTR CALLBACK AboutDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM 
         break;
     }
     return FALSE;
+}
+
+/* ------------------------------------------------------------------ */
+/* Control channel commands (runs on the UI thread)                     */
+/* ------------------------------------------------------------------ */
+
+static const char *g_ctl_actions[] = { "allow", "log", "ask", "block" };
+static const char *g_ctl_str_match[] = { "none", "glob", "exact", "contains" };
+static const char *g_ctl_num_match[] = { "none", "==", "!=", ">", "<", ">=", "<=", "&any", "&all" };
+
+static int CtlIndex(const char *value, const char **names, int count) {
+    for (int i = 0; i < count; i++)
+        if (_stricmp(value, names[i]) == 0) return i;
+    return -1;
+}
+
+static int CtlFindHook(const char *name) {
+    for (int i = 0; i < (int)HOOK_DEF_COUNT; i++)
+        if (_stricmp(name, g_hook_defs[i].api_name) == 0) return i;
+    return -1;
+}
+
+static const char *CtlState(void) {
+    if (g_tb_state == TB_STATE_LOADING) return "loading";
+    if (!g_target.hProcess) return "idle";
+    if (g_target.user_suspended) return "suspended";
+    if (g_target.ep_patched) return g_tb_state == TB_STATE_READY ? "at_entry" : "loading";
+    return "running";
+}
+
+static void CtlError(StrBuf *sb, const char *text) {
+    SbAppend(sb, "{\"ok\":false,\"error\":");
+    SbJson(sb, text);
+    SbAppend(sb, "}");
+}
+
+static void CtlStatus(StrBuf *sb) {
+    SbFmt(sb, "{\"ok\":true,\"state\":\"%s\",\"pid\":%u,\"target\":",
+        CtlState(), g_target.hProcess ? g_target.pid : 0);
+    SbJson(sb, g_last_exe);
+    SbFmt(sb, ",\"image_base\":\"0x%I64X\",\"entry_point\":\"0x%I64X\",\"capture\":%s,\"last_seq\":%I64u",
+        g_target.image_base, g_target.ep_addr,
+        (g_jail_shared && g_jail_shared->capture_enabled) ? "true" : "false", ControlLastSeq());
+    if (g_has_exit_code) SbFmt(sb, ",\"exit_code\":%u", g_exit_code);
+    if (g_ask_pending_tid) {
+        char label[512];
+        GetWindowTextA(g_hAskLabel, label, sizeof(label));
+        SbFmt(sb, ",\"ask\":{\"tid\":%u,\"api\":\"%s\",\"text\":", g_ask_pending_tid,
+            g_ask_pending_hook < HOOK_DEF_COUNT ? g_hook_defs[g_ask_pending_hook].api_name : "???");
+        SbJson(sb, label);
+        SbAppend(sb, "}");
+    }
+    SbAppend(sb, "}");
+}
+
+static void CtlModules(StrBuf *sb) {
+    HMODULE mods[1024];
+    DWORD needed = 0;
+    if (!EnumProcessModules(g_target.hProcess, mods, sizeof(mods), &needed)) {
+        CtlError(sb, "module list not available yet");
+        return;
+    }
+    DWORD count = needed / sizeof(HMODULE);
+    if (count > 1024) count = 1024;
+    SbAppend(sb, "{\"ok\":true,\"modules\":[");
+    for (DWORD i = 0; i < count; i++) {
+        MODULEINFO mi = {0};
+        char path[MAX_PATH] = "";
+        GetModuleInformation(g_target.hProcess, mods[i], &mi, sizeof(mi));
+        GetModuleFileNameExA(g_target.hProcess, mods[i], path, MAX_PATH);
+        SbFmt(sb, "%s{\"base\":\"0x%I64X\",\"size\":%u,\"path\":", i ? "," : "",
+            (UINT64)(UINT_PTR)mi.lpBaseOfDll, mi.SizeOfImage);
+        SbJson(sb, path);
+        SbAppend(sb, "}");
+    }
+    SbAppend(sb, "]}");
+}
+
+static void CtlRegions(StrBuf *sb) {
+    MEMORY_BASIC_INFORMATION mbi;
+    BYTE *addr = NULL;
+    int n = 0;
+    SbAppend(sb, "{\"ok\":true,\"regions\":[");
+    while (n < 20000 && VirtualQueryEx(g_target.hProcess, addr, &mbi, sizeof(mbi)) == sizeof(mbi)) {
+        if (mbi.State == MEM_COMMIT)
+            SbFmt(sb, "%s{\"base\":\"0x%I64X\",\"size\":%I64u,\"protect\":\"0x%X\",\"type\":\"%s\"}",
+                n++ ? "," : "", (UINT64)(UINT_PTR)mbi.BaseAddress, (UINT64)mbi.RegionSize, mbi.Protect,
+                mbi.Type == MEM_IMAGE ? "image" : mbi.Type == MEM_MAPPED ? "mapped" : "private");
+        addr = (BYTE *)mbi.BaseAddress + mbi.RegionSize;
+    }
+    SbAppend(sb, "]}");
+}
+
+/* While stopped at the entry point its first two bytes are our EB FE spin.
+   Swap the original (or the spin) in so callers see the real code. */
+static void CtlShowOriginalEntry(BOOL show) {
+    static const BYTE spin[2] = { 0xEB, 0xFE };
+    SIZE_T n;
+    if (strcmp(CtlState(), "at_entry") != 0) return;
+    WriteProcessMemory(g_target.hProcess, (void *)(UINT_PTR)g_target.ep_addr,
+        show ? g_target.ep_orig : spin, 2, &n);
+    FlushInstructionCache(g_target.hProcess, (void *)(UINT_PTR)g_target.ep_addr, 2);
+}
+
+static void CtlRead(StrBuf *sb, const char *addr_text, const char *size_text) {
+    UINT64 addr = _strtoui64(addr_text, NULL, 0);
+    DWORD size = strtoul(size_text, NULL, 0);
+    if (size == 0 || size > 65536) { CtlError(sb, "size must be 1..65536"); return; }
+    BYTE *buf = (BYTE *)malloc(size);
+    if (!buf) { CtlError(sb, "out of memory"); return; }
+    SIZE_T got = 0;
+    ReadProcessMemory(g_target.hProcess, (void *)(UINT_PTR)addr, buf, size, &got);
+    if (got == 0) {
+        CtlError(sb, "memory not readable");
+    } else {
+        SbFmt(sb, "{\"ok\":true,\"address\":\"0x%I64X\",\"size\":%u,\"hex\":\"", addr, (DWORD)got);
+        SbHex(sb, buf, got);
+        SbAppend(sb, "\"}");
+    }
+    free(buf);
+}
+
+/* Find a byte pattern (hex) in committed, readable memory; at most 100 hits. */
+static void CtlSearch(StrBuf *sb, const char *hex) {
+    BYTE pat[256];
+    size_t digits = strlen(hex), plen = digits / 2;
+    if (digits < 2 || digits % 2 || plen > sizeof(pat)) { CtlError(sb, "pattern must be 1..256 bytes of hex"); return; }
+    for (size_t i = 0; i < plen; i++) {
+        unsigned v;
+        if (!isxdigit((unsigned char)hex[i * 2]) || !isxdigit((unsigned char)hex[i * 2 + 1]) ||
+            sscanf(hex + i * 2, "%2x", &v) != 1) { CtlError(sb, "pattern is not hex"); return; }
+        pat[i] = (BYTE)v;
+    }
+    const SIZE_T CHUNK = 1024 * 1024;
+    BYTE *buf = (BYTE *)malloc(CHUNK + sizeof(pat));
+    if (!buf) { CtlError(sb, "out of memory"); return; }
+    MEMORY_BASIC_INFORMATION mbi;
+    BYTE *addr = NULL;
+    int hits = 0;
+    SbAppend(sb, "{\"ok\":true,\"matches\":[");
+    while (hits < 100 && VirtualQueryEx(g_target.hProcess, addr, &mbi, sizeof(mbi)) == sizeof(mbi)) {
+        BYTE *base = (BYTE *)mbi.BaseAddress;
+        if (mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS))) {
+            for (SIZE_T off = 0; off < mbi.RegionSize && hits < 100; off += CHUNK) {
+                SIZE_T want = mbi.RegionSize - off, got = 0;
+                if (want > CHUNK + plen - 1) want = CHUNK + plen - 1;
+                if (!ReadProcessMemory(g_target.hProcess, base + off, buf, want, &got) || got < plen) continue;
+                for (SIZE_T i = 0; i + plen <= got && i < CHUNK && hits < 100; i++) {
+                    BYTE *p = (BYTE *)memchr(buf + i, pat[0], got - plen + 1 - i);
+                    if (!p) break;
+                    i = (SIZE_T)(p - buf);
+                    if (i < CHUNK && memcmp(p, pat, plen) == 0)
+                        SbFmt(sb, "%s\"0x%I64X\"", hits++ ? "," : "", (UINT64)(UINT_PTR)(base + off + i));
+                }
+            }
+        }
+        addr = base + mbi.RegionSize;
+    }
+    free(buf);
+    SbFmt(sb, "],\"truncated\":%s}", hits >= 100 ? "true" : "false");
+}
+
+static void CtlDisasm(StrBuf *sb, const char *addr_text, const char *count_text) {
+    UINT64 addr = _strtoui64(addr_text, NULL, 0);
+    int count = atoi(count_text);
+    if (count < 1) count = 20;
+    if (count > DASM_MAX_LINES) count = DASM_MAX_LINES;
+    DecodedInsn *ins = (DecodedInsn *)calloc(count, sizeof(DecodedInsn));
+    if (!ins) { CtlError(sb, "out of memory"); return; }
+    DasmDecodeInit(g_target.hProcess);
+    int n = DasmDecodeForward(addr, count, ins);
+    SbAppend(sb, "{\"ok\":true,\"instructions\":[");
+    for (int i = 0; i < n; i++) {
+        SbFmt(sb, "%s{\"address\":\"0x%I64X\",\"bytes\":\"", i ? "," : "", ins[i].address);
+        SbHex(sb, ins[i].bytes, ins[i].length);
+        SbAppend(sb, "\",\"text\":");
+        SbJson(sb, ins[i].text);
+        SbAppend(sb, "}");
+    }
+    SbAppend(sb, "]}");
+    free(ins);
+}
+
+static void CtlReport(StrBuf *sb) {
+    FILE *f = tmpfile();
+    if (!f) { CtlError(sb, "cannot create temporary file"); return; }
+    const char *name = strrchr(g_last_exe, '\\');
+    SummaryRenderText(&g_summary, name ? name + 1 : g_last_exe, g_target.pid, f);
+    long size = ftell(f);
+    rewind(f);
+    char *text = (char *)calloc(1, (size_t)(size > 0 ? size : 0) + 1);
+    if (text) {
+        fread(text, 1, (size_t)(size > 0 ? size : 0), f);
+        SbAppend(sb, "{\"ok\":true,\"report\":");
+        SbJson(sb, text);
+        SbAppend(sb, "}");
+        free(text);
+    } else {
+        CtlError(sb, "out of memory");
+    }
+    fclose(f);
+}
+
+static void CtlApis(StrBuf *sb) {
+    static const char *cats[] = { "file", "process", "memory", "registry", "network", "http", "module", "crypto" };
+    SbAppend(sb, "{\"ok\":true,\"apis\":[");
+    for (int i = 0; i < (int)HOOK_DEF_COUNT; i++)
+        SbFmt(sb, "%s{\"api\":\"%s\",\"dll\":\"%s\",\"category\":\"%s\",\"policy\":\"%s\"}", i ? "," : "",
+            g_hook_defs[i].api_name, g_hook_defs[i].dll_name, cats[g_hook_defs[i].category],
+            g_ctl_actions[JailGetAction((HookId)i)]);
+    SbAppend(sb, "]}");
+}
+
+static void CtlRules(StrBuf *sb) {
+    SbAppend(sb, "{\"ok\":true,\"rules\":[");
+    for (DWORD i = 0; i < JailRulesCount(); i++) {
+        const JailRule *r = JailRulesGet(i);
+        if (r->hook_id >= HOOK_DEF_COUNT || r->action > JAIL_BLOCK ||
+            r->str_match > RULE_MATCH_CONTAINS || r->num_match > RULE_NUM_MASK_ALL) continue;
+        SbFmt(sb, "%s{\"api\":\"%s\",\"action\":\"%s\",\"enabled\":%s,\"text_match\":\"%s\",\"text\":",
+            sb->data[sb->len - 1] == '[' ? "" : ",", g_hook_defs[r->hook_id].api_name,
+            g_ctl_actions[r->action], r->enabled ? "true" : "false", g_ctl_str_match[r->str_match]);
+        SbJson(sb, r->str_pattern);
+        SbFmt(sb, ",\"number_match\":\"%s\",\"number\":%I64u}", g_ctl_num_match[r->num_match], r->num_pattern);
+    }
+    SbAppend(sb, "]}");
+}
+
+static void ControlExecute(ControlRequest *req) {
+    StrBuf *sb = &req->out;
+    char **f = req->fields;
+    const char *cmd = f[0];
+
+    if (strcmp(cmd, "status") == 0) { CtlStatus(sb); return; }
+    if (strcmp(cmd, "apis") == 0)   { CtlApis(sb); return; }
+    if (strcmp(cmd, "rules") == 0)  { CtlRules(sb); return; }
+    if (strcmp(cmd, "report") == 0) { CtlReport(sb); return; }
+    if (strcmp(cmd, "events") == 0) {          /* since, max, api, type */
+        DWORD max = strtoul(f[2], NULL, 10);
+        SbFmt(sb, "{\"ok\":true,\"state\":\"%s\",", CtlState());
+        ControlWriteEvents(sb, _strtoui64(f[1], NULL, 10), max ? max : 200, f[3], f[4]);
+        SbAppend(sb, "}");
+        return;
+    }
+    if (strcmp(cmd, "launch") == 0) {          /* path, args, break(0/1), capture(0/1) */
+        if (g_target.hProcess || g_tb_state == TB_STATE_LOADING) { CtlError(sb, "a target is already running; terminate it first"); return; }
+        if (!f[1][0] || strlen(f[1]) >= MAX_PATH) { CtlError(sb, "bad path"); return; }
+        if (strlen(f[2]) >= sizeof(g_last_args)) { CtlError(sb, "arguments too long"); return; }
+        DWORD attr = GetFileAttributesA(f[1]);
+        if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY)) { CtlError(sb, "target file not found"); return; }
+        g_break_at_oep = strcmp(f[3], "0") != 0;
+        CheckMenuItem(GetMenu(g_hWnd), IDM_CFG_BREAK_OEP, g_break_at_oep ? MF_CHECKED : MF_UNCHECKED);
+        g_capture_on_launch = strcmp(f[4], "0") != 0;
+        LaunchTarget(f[1], f[2]);
+        CtlStatus(sb);
+        return;
+    }
+    if (strcmp(cmd, "policy") == 0) {          /* api, action */
+        int hook = CtlFindHook(f[1]), action = CtlIndex(f[2], g_ctl_actions, 4);
+        if (hook < 0) { CtlError(sb, "unknown api"); return; }
+        if (action < 0) { CtlError(sb, "action must be allow, log, ask or block"); return; }
+        int partner = JailGetAWPartner(hook);
+        if (partner >= 0 && partner < hook) hook = partner;
+        SendMessage(g_hWnd, WM_COMMAND, IDM_JAIL_BASE + hook * 4 + action, 0);
+        SbAppend(sb, "{\"ok\":true}");
+        return;
+    }
+    if (strcmp(cmd, "rule_add") == 0) {        /* api, action, text_match, text, number_match, number */
+        JailRule r = {0};
+        int hook = CtlFindHook(f[1]), action = CtlIndex(f[2], g_ctl_actions, 4);
+        int sm = f[3][0] ? CtlIndex(f[3], g_ctl_str_match, 4) : 0;
+        int nm = f[5][0] ? CtlIndex(f[5], g_ctl_num_match, 9) : 0;
+        if (hook < 0) { CtlError(sb, "unknown api"); return; }
+        if (action < 0 || sm < 0 || nm < 0) { CtlError(sb, "bad action or match type"); return; }
+        if (strlen(f[4]) >= sizeof(r.str_pattern)) { CtlError(sb, "pattern too long"); return; }
+        /* The hook side compares the exact id, so cover both A and W */
+        int partner = JailGetAWPartner(hook);
+        if (JailRulesCount() + (partner >= 0 ? 2 : 1) > JAIL_RULE_MAX) { CtlError(sb, "rule table is full"); return; }
+        r.enabled = 1;
+        r.action = action;
+        r.str_match = sm;
+        r.num_match = nm;
+        r.num_pattern = _strtoui64(f[6], NULL, 0);
+        strcpy(r.str_pattern, f[4]);
+        r.hook_id = hook;
+        JailRulesAdd(&r);
+        if (partner >= 0) { r.hook_id = partner; JailRulesAdd(&r); }
+        JailRulesSyncToShared(g_jail_shared);
+        SbAppend(sb, "{\"ok\":true}");
+        return;
+    }
+    if (strcmp(cmd, "rules_clear") == 0) {
+        JailRulesClear();
+        JailRulesSyncToShared(g_jail_shared);
+        SbAppend(sb, "{\"ok\":true}");
+        return;
+    }
+    if (strcmp(cmd, "quit") == 0) {
+        SbAppend(sb, "{\"ok\":true}");
+        PostMessage(g_hWnd, WM_CLOSE, 0, 0);
+        return;
+    }
+
+    /* Everything below needs a live target */
+    static const char *live[] = { "run", "suspend", "resume", "terminate", "capture", "answer",
+                                  "modules", "regions", "read", "search", "disasm" };
+    if (CtlIndex(cmd, live, _countof(live)) < 0) { CtlError(sb, "unknown command"); return; }
+    if (!g_target.hProcess) { CtlError(sb, "no target is running"); return; }
+
+    if (strcmp(cmd, "modules") == 0) { CtlModules(sb); return; }
+    if (strcmp(cmd, "regions") == 0) { CtlRegions(sb); return; }
+    if (strcmp(cmd, "read") == 0 || strcmp(cmd, "search") == 0 || strcmp(cmd, "disasm") == 0) {
+        CtlShowOriginalEntry(TRUE);
+        if (cmd[0] == 'r')      CtlRead(sb, f[1], f[2]);
+        else if (cmd[0] == 's') CtlSearch(sb, f[1]);
+        else                    CtlDisasm(sb, f[1], f[2]);
+        CtlShowOriginalEntry(FALSE);
+        return;
+    }
+    if (strcmp(cmd, "run") == 0) {
+        if (strcmp(CtlState(), "at_entry") != 0) { CtlError(sb, "target is not stopped at its entry point"); return; }
+        SendMessage(g_hWnd, WM_COMMAND, IDM_TB_START, 0);
+    } else if (strcmp(cmd, "suspend") == 0 || strcmp(cmd, "resume") == 0) {
+        if ((cmd[0] == 's') != g_target.user_suspended)
+            SendMessage(g_hWnd, WM_COMMAND, IDM_EDIT_SUSPEND, 0);
+    } else if (strcmp(cmd, "terminate") == 0) {
+        SendMessage(g_hWnd, WM_COMMAND, IDM_FILE_TERMINATE, 0);
+        ControlRecordInfo("exit", "terminated by control channel");
+    } else if (strcmp(cmd, "capture") == 0) {  /* 0/1, max bytes */
+        if (!g_jail_shared) { CtlError(sb, "shared memory not available"); return; }
+        DWORD max = strtoul(f[2], NULL, 10);
+        if (max) g_jail_shared->capture_max_bytes = min(max, CAPTURE_MAX_BYTES_LIMIT);
+        BOOL on = strcmp(f[1], "0") != 0;
+        if (on != (BOOL)g_jail_shared->capture_enabled)
+            SendMessage(g_hWnd, WM_COMMAND, IDM_CFG_BUFCAPTURE, 0);
+    } else if (strcmp(cmd, "answer") == 0) {   /* allow, block, allow_all */
+        if (!g_ask_pending_tid) { CtlError(sb, "nothing is waiting for an answer"); return; }
+        WORD btn = strcmp(f[1], "allow") == 0 ? IDC_BTN_ALLOW :
+                   strcmp(f[1], "block") == 0 ? IDC_BTN_BLOCK :
+                   strcmp(f[1], "allow_all") == 0 ? IDC_BTN_ALLOW_ALL : 0;
+        if (!btn) { CtlError(sb, "answer must be allow, block or allow_all"); return; }
+        SendMessage(g_hWnd, WM_COMMAND, btn, 0);
+    }
+    CtlStatus(sb);
 }
 
 static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -2024,8 +2396,17 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             return 0;
         }
 
+        case WM_CONTROL_CMD:
+            ControlExecute((ControlRequest *)lParam);
+            return 0;
+
         case WM_LAUNCH_DONE: {
             DWORD result = (DWORD)wParam;
+            if (result != LAUNCH_OK) {
+                char fail_text[64];
+                wsprintfA(fail_text, "launch failed: stage=%u, win32_error=%u", result, (unsigned)lParam);
+                ControlRecordInfo("error", fail_text);
+            }
             switch (result) {
                 case LAUNCH_OK: {
                     LoggerAppendFmt(LOG_COLOR_INFO, "[*] Created process: PID=%u\n", g_target.pid);
@@ -2044,6 +2425,8 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                     EnableMenuItem(GetMenu(hWnd), IDM_FILE_TERMINATE, MF_BYCOMMAND | MF_ENABLED);
                     EnableMenuItem(GetMenu(hWnd), IDM_EDIT_SUSPEND, MF_BYCOMMAND | MF_ENABLED);
                     EnableMenuItem(GetMenu(hWnd), IDM_CFG_BUFCAPTURE, MF_BYCOMMAND | MF_ENABLED);
+                    if (g_jail_shared && g_jail_shared->capture_enabled)
+                        CheckMenuItem(GetMenu(hWnd), IDM_CFG_BUFCAPTURE, MF_CHECKED);
                     break;
                 }
                 case LAUNCH_ERR_IPC:
@@ -2075,6 +2458,13 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             }
             DWORD exitCode = 0;
             GetExitCodeProcess(g_target.hProcess, &exitCode);
+            g_exit_code = exitCode;
+            g_has_exit_code = TRUE;
+            {
+                char exit_text[32];
+                wsprintfA(exit_text, "0x%08X", exitCode);
+                ControlRecordInfo("exit", exit_text);
+            }
             IpcServerDestroy(&g_ipc);
             ProcessClose(&g_target);
             LoggerAppendFmt(LOG_COLOR_WARN, "[*] Target exited (code=0x%08X).\n", exitCode);
@@ -2230,6 +2620,26 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
 
     ShowWindow(g_hWnd, nShow);
     UpdateWindow(g_hWnd);
+
+    /* --control[=pipe_name] must come first; the rest is the target as usual */
+    if (lpCmd && strncmp(lpCmd, "--control", 9) == 0 &&
+        (lpCmd[9] == 0 || lpCmd[9] == ' ' || lpCmd[9] == '=')) {
+        char pipe_name[64] = CONTROL_DEFAULT_PIPE;
+        lpCmd += 9;
+        if (*lpCmd == '=') {
+            size_t n = strcspn(++lpCmd, " ");
+            if (n > 0 && n < sizeof(pipe_name)) {
+                memcpy(pipe_name, lpCmd, n);
+                pipe_name[n] = 0;
+            }
+            lpCmd += n;
+        }
+        while (*lpCmd == ' ') lpCmd++;
+        if (ControlStart(g_hWnd, WM_CONTROL_CMD, pipe_name))
+            LoggerAppendFmt(LOG_COLOR_WARN, "[*] Control channel open: \\\\.\\pipe\\%s\n", pipe_name);
+        else
+            LoggerAppendFmt(LOG_COLOR_BLOCK, "[!] Control channel failed (err=%u)\n", GetLastError());
+    }
 
     // If command line has a target, launch it
     if (lpCmd && lpCmd[0]) {

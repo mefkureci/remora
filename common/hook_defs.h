@@ -100,6 +100,23 @@ typedef enum {
     HOOK_BCryptGenerateKeyPair,
     HOOK_BCryptImportKey,
 
+    // Saved policies and rules (.ini) store the numeric id:
+    // always append new hooks here, never insert above.
+    HOOK_WSARecv,
+    HOOK_InitializeSecurityContextA,
+    HOOK_InitializeSecurityContextW,
+    HOOK_EncryptMessage,
+    HOOK_DecryptMessage,
+    HOOK_InitSecurityInterfaceA,
+    HOOK_InitSecurityInterfaceW,
+    HOOK_CertVerifyCertificateChainPolicy,
+    HOOK_CertGetCertificateContextProperty,
+    HOOK_WinVerifyTrust,
+    HOOK_BCryptHashData,
+    HOOK_BCryptFinishHash,
+    HOOK_BCryptHash,
+    HOOK_BCryptVerifySignature,
+
     HOOK_COUNT
 } HookId;
 
@@ -196,6 +213,22 @@ static const HookDef g_hook_defs[] = {
     { HOOK_BCryptGenerateSymmetricKey, HOOK_CAT_CRYPTO, "BCryptGenerateSymmetricKey", "bcrypt.dll" },
     { HOOK_BCryptGenerateKeyPair, HOOK_CAT_CRYPTO,  "BCryptGenerateKeyPair", "bcrypt.dll" },
     { HOOK_BCryptImportKey,      HOOK_CAT_CRYPTO,   "BCryptImportKey",      "bcrypt.dll" },
+
+    // Appended (same order as the enum)
+    { HOOK_WSARecv, HOOK_CAT_NETWORK, "WSARecv", "ws2_32.dll" },
+    { HOOK_InitializeSecurityContextA, HOOK_CAT_CRYPTO, "InitializeSecurityContextA", "secur32.dll" },
+    { HOOK_InitializeSecurityContextW, HOOK_CAT_CRYPTO, "InitializeSecurityContextW", "secur32.dll" },
+    { HOOK_EncryptMessage, HOOK_CAT_CRYPTO, "EncryptMessage", "secur32.dll" },
+    { HOOK_DecryptMessage, HOOK_CAT_CRYPTO, "DecryptMessage", "secur32.dll" },
+    { HOOK_InitSecurityInterfaceA, HOOK_CAT_CRYPTO, "InitSecurityInterfaceA", "secur32.dll" },
+    { HOOK_InitSecurityInterfaceW, HOOK_CAT_CRYPTO, "InitSecurityInterfaceW", "secur32.dll" },
+    { HOOK_CertVerifyCertificateChainPolicy, HOOK_CAT_CRYPTO, "CertVerifyCertificateChainPolicy", "crypt32.dll" },
+    { HOOK_CertGetCertificateContextProperty, HOOK_CAT_CRYPTO, "CertGetCertificateContextProperty", "crypt32.dll" },
+    { HOOK_WinVerifyTrust, HOOK_CAT_CRYPTO, "WinVerifyTrust", "wintrust.dll" },
+    { HOOK_BCryptHashData, HOOK_CAT_CRYPTO, "BCryptHashData", "bcrypt.dll" },
+    { HOOK_BCryptFinishHash, HOOK_CAT_CRYPTO, "BCryptFinishHash", "bcrypt.dll" },
+    { HOOK_BCryptHash, HOOK_CAT_CRYPTO, "BCryptHash", "bcrypt.dll" },
+    { HOOK_BCryptVerifySignature, HOOK_CAT_CRYPTO, "BCryptVerifySignature", "bcrypt.dll" },
 };
 
 #define HOOK_DEF_COUNT (sizeof(g_hook_defs) / sizeof(g_hook_defs[0]))

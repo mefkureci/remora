@@ -525,6 +525,7 @@ void SummaryAccumulate(SummaryAccumulator *acc, const IPC_MSG_HEADER *hdr,
         break;
     case HOOK_recv:
     case HOOK_recvfrom:
+    case HOOK_WSARecv:
         if (hdr->msg_type == MSG_LOG_TEXT) acc_recv(acc, text);
         break;
 
@@ -723,8 +724,9 @@ BOOL SummaryRenderText(SummaryAccumulator *acc, const char *target_name, DWORD t
 
     if (acc->keys_generated || acc->encrypt_calls || acc->decrypt_calls) {
         int cat_calls = 0;
-        for (int i = HOOK_CryptEncrypt; i <= HOOK_BCryptImportKey; i++)
-            cat_calls += acc->calls_per_hook[i];
+        for (int i = 0; i < (int)HOOK_DEF_COUNT; i++)
+            if (g_hook_defs[i].category == HOOK_CAT_CRYPTO)
+                cat_calls += acc->calls_per_hook[i];
         fprintf(out, "\n--- Crypto Activity (%d calls) ---\n", cat_calls);
         if (acc->keys_generated)
             fprintf(out, "  Keys generated: %d\n", acc->keys_generated);

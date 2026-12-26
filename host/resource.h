@@ -36,7 +36,8 @@
 #define IDM_CFG_SAVESETTINGS 237
 #define IDM_CFG_SILENCE_BORING 238
 #define IDM_JAIL_BASE       300
-#define IDM_JAIL_COND_BASE  600
+/* 4 ids per hook from IDM_JAIL_BASE: room for 100 hooks */
+#define IDM_JAIL_COND_BASE  700
 
 #define IDD_CONDITION       1070
 #define IDC_COND_EDIT       1071
@@ -120,5 +121,6 @@
 #define WM_IPC_MSG          (WM_USER + 1)
 #define WM_LAUNCH_DONE      (WM_USER + 2)
 #define WM_TARGET_EXIT      (WM_USER + 3)
+#define WM_CONTROL_CMD      (WM_USER + 4)
 
 #endif

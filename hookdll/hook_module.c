@@ -250,6 +250,7 @@ void RegisterAllHookHandlers(void) {
     extern void RegisterNetworkHooks(void);
     extern void RegisterHttpHooks(void);
     extern void RegisterCryptoHooks(void);
+    extern void RegisterTlsHooks(void);
     RegisterFileHooks();
     RegisterProcessHooks();
     RegisterMemoryHooks();
@@ -257,5 +258,6 @@ void RegisterAllHookHandlers(void) {
     RegisterNetworkHooks();
     RegisterHttpHooks();
     RegisterCryptoHooks();
+    RegisterTlsHooks();
     RegisterModuleHooks();
 }
