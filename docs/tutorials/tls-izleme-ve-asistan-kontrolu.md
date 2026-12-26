@@ -40,3 +40,12 @@ Wine, Remora'nın paylaşımlı bellek iznini (`OW`) kabul etmediği için bu iz
 | `MZ` silinmiş olsa da `PE` başlığı aranır | Zararlı yükleyiciler `MZ` işaretini sık siler |
 
 Bulgu kanıt değildir: .NET ve tarayıcılar gibi çalışırken kod üreten programlar da benzer bellek oluşturur.
+
+# Olaylarda modül + RVA: ne, neden
+
+| Ne | Neden |
+|---|---|
+| Her çağrıya `modül + RVA` eklendi | Mutlak adres her çalıştırmada değişir (ASLR), RVA değişmez; x64dbg'de aynı yere gidilebilir |
+| Adres, olay geldiği anda IPC thread'inde çözülür | Kısa ömürlü program arayüz satırı gösterene kadar kapanabilir |
+| Modül listesi yerine `VirtualQueryEx` + `GetMappedFileName` kullanılır | İlk sürüm listeyi 200 ms'de bir yeniliyordu; yeni yüklenen modüllerin çağrıları eşlenmeden kalıyordu. |
+| Eşlenemeyen çağrı `dynamic` veya `gone` diye ayrılır | `dynamic` gerçekten modül dışı koddur. `gone` ise hemen kapatılan DLL gibi artık bellekte olmayan yerdir; enjekte kod sanılmamalı |

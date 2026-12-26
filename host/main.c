@@ -29,6 +29,8 @@
 #include "sandbox_report.h"
 #include "control.h"
 #include "memscan.h"
+#include "modmap.h"
+#include <stddef.h>
 #include "dasmWnd/dasm_decode.h"
 
 #pragma comment(lib, "comctl32.lib")
@@ -251,6 +253,9 @@ static void EnableStartButton(BOOL enable) {
 }
 
 typedef struct {
+    char module[MODMAP_NAME_MAX];  /* caller as module + rva; "" if none */
+    UINT64 rva;
+    ModMapResult where;
     IPC_MSG_HEADER hdr;
     char extra[512];
 } IpcQueueEntry;
@@ -576,8 +581,17 @@ static void OnIpcMessage(const IPC_MSG_HEADER *hdr, const void *extra, void *use
     (void)user;
     DWORD extra_len = (extra && hdr->extra_len > 0) ? hdr->extra_len : 0;
     DWORD need = (extra_len > 512) ? extra_len : 512;
-    IpcQueueEntry *entry = (IpcQueueEntry *)malloc(sizeof(IPC_MSG_HEADER) + need + 1);
+    IpcQueueEntry *entry = (IpcQueueEntry *)malloc(offsetof(IpcQueueEntry, extra) + need + 1);
     if (!entry) return;
+    entry->module[0] = 0;
+    entry->rva = 0;
+    entry->where = MODMAP_GONE;
+    if (hdr->msg_type == MSG_DLL_LOADED && hdr->args[0])
+        ModMapLoaded(g_target.pid, hdr->args[0]);
+    if (hdr->msg_type == MSG_HOOK_READY)
+        ModMapPreload(g_target.pid);
+    if (hdr->ret_addr)
+        entry->where = ModMapResolve(g_target.pid, hdr->ret_addr, entry->module, &entry->rva);
     memcpy(&entry->hdr, hdr, sizeof(IPC_MSG_HEADER));
     if (extra_len > 0) {
         memcpy(entry->extra, extra, extra_len);
@@ -1176,7 +1190,13 @@ static void ScanHiddenToLog(DWORD pid, HANDLE hProcess) {
 
 static void ProcessIpcMessage(IpcQueueEntry *entry) {
     IPC_MSG_HEADER *hdr = &entry->hdr;
-    ControlRecordIpc(hdr, entry->extra);
+    ControlRecordIpc(hdr, entry->extra, entry->module, entry->rva,
+        entry->where == MODMAP_DYNAMIC);
+    char where[MODMAP_NAME_MAX + 32] = "";
+    if (entry->module[0])
+        StringCchPrintfA(where, sizeof(where), " [%s+0x%I64X]", entry->module, entry->rva);
+    else if (entry->where == MODMAP_DYNAMIC)
+        strcpy(where, " [no module]");
     if (hdr->msg_type == MSG_LOG_TEXT && hdr->hook_id == HOOK_WriteProcessMemory)
         InjectedTrack(entry->extra);
     if (hdr->msg_type == MSG_DLL_LOADED && strncmp(entry->extra, "[diag] OwnMemory: ", 18) == 0 &&
@@ -1190,9 +1210,9 @@ static void ProcessIpcMessage(IpcQueueEntry *entry) {
             const char *name = "???";
             if (hdr->hook_id < HOOK_DEF_COUNT)
                 name = g_hook_defs[hdr->hook_id].api_name;
-            LoggerAppendFmt(LOG_COLOR_API, "[TID:%04X] 0x%016llX %s(",
-                hdr->tid, hdr->ret_addr, name);
-            log_to_file("[TID:%04X] 0x%016llX %s(", hdr->tid, hdr->ret_addr, name);
+            LoggerAppendFmt(LOG_COLOR_API, "[TID:%04X] 0x%016llX%s %s(",
+                hdr->tid, hdr->ret_addr, where, name);
+            log_to_file("[TID:%04X] 0x%016llX%s %s(", hdr->tid, hdr->ret_addr, where, name);
             for (DWORD i = 0; i < hdr->arg_count; i++) {
                 if (i > 0) { LoggerAppend(", ", LOG_COLOR_API); log_to_file(", "); }
                 LoggerAppendFmt(LOG_COLOR_API, "0x%llX", hdr->args[i]);
@@ -1215,7 +1235,7 @@ static void ProcessIpcMessage(IpcQueueEntry *entry) {
             if (!PassesCategoryFilter(hdr->hook_id)) break;
             const char *text = entry->extra[0] ? entry->extra : NULL;
             if (text) {
-                log_to_file("[TID:%04X] 0x%016llX %s\n", hdr->tid, hdr->ret_addr, text);
+                log_to_file("[TID:%04X] 0x%016llX%s %s\n", hdr->tid, hdr->ret_addr, where, text);
                 if (g_coalesce && hdr->hook_id == HOOK_OpenProcess
                     && g_target.pid && strstr(text, "QUERY_INFORMATION")) {
                     char pid_tag[32];
@@ -1227,8 +1247,8 @@ static void ProcessIpcMessage(IpcQueueEntry *entry) {
                     && hdr->args[1] <= 0x1000)
                     break;
                 if (!CoalesceTryMerge(hdr->tid, hdr->hook_id, text)) {
-                    LoggerAppendFmt(LOG_COLOR_API, "[TID:%04X] 0x%016llX %s\n",
-                        hdr->tid, hdr->ret_addr, text);
+                    LoggerAppendFmt(LOG_COLOR_API, "[TID:%04X] 0x%016llX%s %s\n",
+                        hdr->tid, hdr->ret_addr, where, text);
                 }
             }
             break;
@@ -1256,8 +1276,8 @@ static void ProcessIpcMessage(IpcQueueEntry *entry) {
         case MSG_JAIL_ASK: {
             const char *detail = entry->extra[0] ? entry->extra : NULL;
             if (detail)
-                LoggerAppendFmt(LOG_COLOR_API, "[TID:%04X] 0x%016llX %s\n",
-                    hdr->tid, hdr->ret_addr, detail);
+                LoggerAppendFmt(LOG_COLOR_API, "[TID:%04X] 0x%016llX%s %s\n",
+                    hdr->tid, hdr->ret_addr, where, detail);
             LoggerAppendFmt(LOG_COLOR_WARN, "[?] JAIL ASK [TID:%04X] %s -- waiting for user\n",
                 hdr->tid, (hdr->hook_id < HOOK_DEF_COUNT) ? g_hook_defs[hdr->hook_id].api_name : "???");
             if (LoggerGetAutoScroll())
@@ -1329,6 +1349,7 @@ typedef struct {
 static DWORD WINAPI LaunchThreadProc(LPVOID param) {
     LaunchParams *lp = (LaunchParams *)param;
 
+    ModMapReset();
     if (!IpcServerCreate(&g_ipc, GetCurrentProcessId(), OnIpcMessage, NULL)) {
         PostMessage(g_hWnd, WM_LAUNCH_DONE, LAUNCH_ERR_IPC, 0);
         free(lp);

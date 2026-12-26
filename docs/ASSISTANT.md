@@ -46,6 +46,10 @@ python assistant\remora_mcp.py events type=buffer contains=license max=20
 
 `python assistant\remora_mcp.py --help` lists every tool.
 
+## Following a call into a debugger
+
+Every call event carries `module` and `rva` next to the absolute `caller`. The address changes between runs, `module` + `rva` does not: in x64dbg, go to `crackme.exe:$1321` for `module: crackme.exe, rva: 0x1321`. It is the return address, so the call is the instruction just before it. With `module: null`, `no_module` says why: `dynamic` is code outside any module (unpacked, injected or JIT), `gone` means the memory was already released, for example a DLL that was unloaded right away, so nothing can be said about it.
+
 ## Finding injected or unpacked code
 
 1. Launch with capture on. `WriteProcessMemory` events then include the written bytes (first 4096 by default, `capture max_bytes=65536` for more).

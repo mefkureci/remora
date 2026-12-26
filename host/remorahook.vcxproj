@@ -71,6 +71,7 @@
     <ClCompile Include="control.c" />
     <ClCompile Include="logger.c" />
     <ClCompile Include="memscan.c" />
+    <ClCompile Include="modmap.c" />
     <ClCompile Include="process.c" />
     <ClCompile Include="memview.c" />
     <ClCompile Include="strscan.c" />

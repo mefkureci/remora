@@ -3,6 +3,7 @@
 
 #include <windows.h>
 #include "ipc_common.h"
+#include "modmap.h"
 
 /*
  * Local control channel for scripts and assistants. Off unless Remora is
@@ -37,7 +38,9 @@ typedef struct {
 BOOL ControlStart(HWND hWnd, UINT msg_id, const char *pipe_name);
 BOOL ControlEnabled(void);
 
-void ControlRecordIpc(const IPC_MSG_HEADER *hdr, const void *extra);
+/* module is "" when the caller belongs to no known module */
+void ControlRecordIpc(const IPC_MSG_HEADER *hdr, const void *extra, const char *module, UINT64 rva,
+                      BOOL dynamic);
 void ControlRecordInfo(const char *type, const char *text);
 UINT64 ControlLastSeq(void);
 /* api: exact name or "" for all; type: event type or "" for all. */

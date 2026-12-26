@@ -82,6 +82,9 @@ typedef struct {
     const char *type;
     BYTE *data;          /* NUL-terminated copy */
     DWORD len;
+    char module[MODMAP_NAME_MAX];   /* of the caller; "" if none */
+    UINT64 rva;
+    BOOL dynamic;                   /* caller is code outside any image */
 } ControlEvent;
 
 static ControlEvent *g_events;
@@ -101,7 +104,8 @@ static void drop_oldest(void) {
     g_first_seq++;
 }
 
-static void record(const char *type, const IPC_MSG_HEADER *hdr, const void *data, DWORD len) {
+static void record(const char *type, const IPC_MSG_HEADER *hdr, const void *data, DWORD len,
+                   const char *module, UINT64 rva, BOOL dynamic) {
     if (!g_enabled) return;
     BYTE *copy = (BYTE *)malloc((size_t)len + 1);
     if (!copy) return;
@@ -118,14 +122,17 @@ static void record(const char *type, const IPC_MSG_HEADER *hdr, const void *data
     e->type = type;
     e->data = copy;
     e->len = len;
+    lstrcpynA(e->module, module, sizeof(e->module));
+    e->rva = rva;
+    e->dynamic = dynamic;
     g_event_bytes += len;
 }
 
 void ControlRecordInfo(const char *type, const char *text) {
-    record(type, NULL, text, (DWORD)strlen(text));
+    record(type, NULL, text, (DWORD)strlen(text), "", 0, FALSE);
 }
 
-void ControlRecordIpc(const IPC_MSG_HEADER *hdr, const void *extra) {
+void ControlRecordIpc(const IPC_MSG_HEADER *hdr, const void *extra, const char *module, UINT64 rva, BOOL dynamic) {
     const char *type;
     switch (hdr->msg_type) {
     case MSG_HOOK_CALL:      type = "call"; break;
@@ -140,7 +147,7 @@ void ControlRecordIpc(const IPC_MSG_HEADER *hdr, const void *extra) {
         break;
     default: return;
     }
-    record(type, hdr, extra, extra ? hdr->extra_len : 0);
+    record(type, hdr, extra, extra ? hdr->extra_len : 0, module, rva, dynamic);
 }
 
 static void write_event(StrBuf *sb, const ControlEvent *e) {
@@ -149,7 +156,16 @@ static void write_event(StrBuf *sb, const ControlEvent *e) {
     if (h->hook_id < HOOK_DEF_COUNT && h->msg_type != MSG_DLL_LOADED && h->msg_type != MSG_HOOK_READY)
         SbFmt(sb, ",\"api\":\"%s\"", g_hook_defs[h->hook_id].api_name);
     if (h->tid) SbFmt(sb, ",\"tid\":%u", h->tid);
-    if (h->ret_addr) SbFmt(sb, ",\"caller\":\"0x%I64X\"", h->ret_addr);
+    if (h->ret_addr) {
+        SbFmt(sb, ",\"caller\":\"0x%I64X\"", h->ret_addr);
+        if (e->module[0]) {
+            SbAppend(sb, ",\"module\":");
+            SbJson(sb, e->module);
+            SbFmt(sb, ",\"rva\":\"0x%I64X\"", e->rva);
+        } else {
+            SbFmt(sb, ",\"module\":null,\"no_module\":\"%s\"", e->dynamic ? "dynamic" : "gone");
+        }
+    }
     if (h->msg_type == MSG_HOOK_BUFFER) {
         SbFmt(sb, ",\"direction\":\"%s\",\"total\":%I64u,\"captured\":%u,\"hex\":\"",
             h->args[0] == BUFFER_INPUT ? "input" : h->args[0] == BUFFER_OUTPUT ? "output" : "key",
