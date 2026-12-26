@@ -1,3 +1,4 @@
+#include "../lang.h"
 #include "dasm.h"
 #include "dasm_decode.h"
 #include "dasm_render.h"
@@ -118,7 +119,7 @@ static INT_PTR CALLBACK InputDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
     case WM_INITDIALOG: {
         InputBoxData *d = (InputBoxData *)lp;
         SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)d);
-        SetWindowTextA(hwnd, d->prompt);
+        SetWindowTextA(hwnd, T(d->prompt));
         HWND hEdit = GetDlgItem(hwnd, IDD_EDIT);
         SetWindowTextA(hEdit, d->buf);
         SendMessageA(hEdit, EM_SETSEL, 0, -1);
@@ -229,7 +230,7 @@ static void UpdateStatusBar(void) {
         snprintf(buf, sizeof(buf), "  Address: %016I64X  |  Len: %u  |  %s%s",
             di->address, (unsigned)di->length, di->text, sym);
     } else {
-        snprintf(buf, sizeof(buf), "  No data");
+        snprintf(buf, sizeof(buf), "%s", T("  No data"));
     }
     SetWindowTextA(g_dasmStatus, buf);
 }
@@ -767,6 +768,7 @@ static LRESULT CALLBACK DasmViewProc(HWND hWnd, UINT msg,
         AppendMenuA(hm, MF_STRING,    IDM_DASM_RENAME,    "Rename (n)");
         AppendMenuA(hm, MF_STRING,    IDM_DASM_COMMENT,   "Comment (;)");
         POINT pt; GetCursorPos(&pt);
+        LangMenu(hm);
         int cmd = TrackPopupMenu(hm, TPM_RIGHTBUTTON | TPM_RETURNCMD, pt.x, pt.y, 0, g_dasmHwnd, NULL);
         DestroyMenu(hm);
         if (!cmd) return 0;

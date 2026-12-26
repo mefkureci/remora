@@ -2,6 +2,7 @@
 #include <commctrl.h>
 #include <stdio.h>
 #include <string.h>
+#include "lang.h"
 #include "resource.h"
 #include "jail_rules.h"
 #include "jail.h"
@@ -156,7 +157,7 @@ static INT_PTR CALLBACK RuleEditDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPARAM l
 
         HWND hAct = GetDlgItem(hDlg, IDC_RE_ACTION);
         for (int i = 0; i < 4; i++)
-            SendMessageA(hAct, CB_ADDSTRING, 0, (LPARAM)g_action_names[i]);
+            SendMessageA(hAct, CB_ADDSTRING, 0, (LPARAM)T(g_action_names[i]));
         SendMessageA(hAct, CB_SETCURSEL, s_rule->action, 0);
 
         CheckDlgButton(hDlg, IDC_RE_ENABLED, s_rule->enabled ? BST_CHECKED : BST_UNCHECKED);
@@ -205,7 +206,7 @@ static void RefreshRulesList(HWND hList) {
         lvi.iItem = (int)i;
 
         lvi.iSubItem = 0;
-        lvi.pszText = (LPSTR)(g_rules[i].enabled ? "Yes" : "No");
+        lvi.pszText = (LPSTR)(T(g_rules[i].enabled ? "Yes" : "No"));
         SendMessageA(hList, LVM_INSERTITEMA, 0, (LPARAM)&lvi);
 
         const char *hname = "???";
@@ -240,7 +241,7 @@ static void RefreshRulesList(HWND hList) {
         SendMessageA(hList, LVM_SETITEMA, 0, (LPARAM)&lvi);
 
         lvi.iSubItem = 4;
-        lvi.pszText = (LPSTR)(g_rules[i].action < 4 ? g_action_names[g_rules[i].action] : "?");
+        lvi.pszText = (LPSTR)(g_rules[i].action < 4 ? T(g_action_names[g_rules[i].action]) : "?");
         SendMessageA(hList, LVM_SETITEMA, 0, (LPARAM)&lvi);
     }
 }
@@ -274,7 +275,7 @@ static INT_PTR CALLBACK RulesListDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPARAM 
         switch (LOWORD(wp)) {
         case IDC_RULES_ADD: {
             if (g_rule_count >= JAIL_RULE_MAX) {
-                MessageBoxA(hDlg, "Maximum 64 rules reached.", "Limit", MB_OK);
+                MessageBoxA(hDlg, T("Maximum 64 rules reached."), T("Limit"), MB_OK);
                 break;
             }
             JailRule newrule = {0};

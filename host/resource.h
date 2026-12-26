@@ -36,6 +36,8 @@
 #define IDM_CFG_BREAK_OEP   236
 #define IDM_CFG_SAVESETTINGS 237
 #define IDM_CFG_SILENCE_BORING 238
+#define IDM_CFG_LANG_EN     239
+#define IDM_CFG_LANG_TR     240
 #define IDM_JAIL_BASE       300
 /* 4 ids per hook from IDM_JAIL_BASE: room for 100 hooks */
 #define IDM_JAIL_COND_BASE  700

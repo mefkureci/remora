@@ -3,6 +3,7 @@
 #include <richedit.h>
 #include <stdio.h>
 #include <string.h>
+#include "lang.h"
 #include "sandbox_report.h"
 #include "summary.h"
 #include "hook_defs.h"
@@ -37,6 +38,7 @@ static DWORD g_srTargetPid          = 0;
 #define IDT_SR_AUTOREFRESH 100
 
 static void sr_append(const char *text, COLORREF color) {
+    text = T(text);
     int len = GetWindowTextLength(g_srRichEdit);
     SendMessage(g_srRichEdit, EM_SETSEL, len, len);
     CHARFORMAT2 cf = {0};
@@ -51,7 +53,7 @@ static void sr_appendf(COLORREF color, const char *fmt, ...) {
     char buf[2048];
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(buf, sizeof(buf), fmt, ap);
+    vsnprintf(buf, sizeof(buf), T(fmt), ap);
     va_end(ap);
     sr_append(buf, color);
 }
@@ -79,7 +81,7 @@ static void sr_render(void) {
     if (dur < 0.1) dur = 0.1;
 
     sr_append("=== Sandbox Report ===\n", SR_COLOR_HEADING);
-    sr_appendf(SR_COLOR_NORMAL, "Target:   %s\n", g_srTargetName ? g_srTargetName : "(unknown)");
+    sr_appendf(SR_COLOR_NORMAL, "Target:   %s\n", g_srTargetName ? g_srTargetName : T("(unknown)"));
     if (g_srTargetPid)
         sr_appendf(SR_COLOR_NORMAL, "PID:      %u\n", g_srTargetPid);
     sr_appendf(SR_COLOR_NORMAL, "Duration: %.1fs\n", dur);
@@ -91,7 +93,7 @@ static void sr_render(void) {
     if (acc->suspicious_count > 0) {
         sr_append("\n--- Suspicious Indicators ---\n", SR_COLOR_WARN);
         for (int i = 0; i < acc->suspicious_count; i++)
-            sr_appendf(SR_COLOR_WARN, "  [!] %s\n", acc->suspicious[i]);
+            sr_appendf(SR_COLOR_WARN, "  [!] %s\n", T(acc->suspicious[i]));
     }
 
     if (acc->file_count > 0) {
@@ -286,7 +288,7 @@ static void sr_save(HWND hwnd) {
         SummaryRenderText(g_srAcc, g_srTargetName, g_srTargetPid, f);
         fclose(f);
     } else {
-        MessageBoxA(hwnd, "Failed to save report.", "Error", MB_OK | MB_ICONERROR);
+        MessageBoxA(hwnd, T("Failed to save report."), T("Error"), MB_OK | MB_ICONERROR);
     }
 }
 
@@ -350,13 +352,13 @@ static LRESULT CALLBACK SandboxReportWndProc(HWND hwnd, UINT msg,
 
         HWND hCopy = CreateWindowExA(0, "BUTTON", "Copy All",
             WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-            x, 4, 70, 26, hwnd, (HMENU)IDC_SR_COPY, hInst, NULL);
+            x, 4, 100, 26, hwnd, (HMENU)IDC_SR_COPY, hInst, NULL);
         SendMessage(hCopy, WM_SETFONT, (WPARAM)g_srUIFont, TRUE);
-        x += 86;
+        x += 116;
 
         g_srAutoChk = CreateWindowExA(0, "BUTTON", "Auto-refresh",
             WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-            x, 8, 100, 18, hwnd, (HMENU)IDC_SR_AUTOREFRESH, hInst, NULL);
+            x, 8, 130, 18, hwnd, (HMENU)IDC_SR_AUTOREFRESH, hInst, NULL);
         SendMessage(g_srAutoChk, WM_SETFONT, (WPARAM)g_srUIFont, TRUE);
 
         g_srRichEdit = CreateWindowExW(WS_EX_CLIENTEDGE,

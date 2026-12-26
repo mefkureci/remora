@@ -49,3 +49,14 @@ Bulgu kanıt değildir: .NET ve tarayıcılar gibi çalışırken kod üreten pr
 | Çağıranın modül tabanı, hook'un içinde (`IpcClientSend`) bulunur | Dışarıdan bakmak yarışa açıktı: DLL hemen kapanınca veya program çıkınca bakılacak bellek kalmıyordu. Çağrı anında çağıran kesinlikle bellektedir |
 | Modül adı Remora tarafında `VirtualQueryEx` + `GetMappedFileName` ile öğrenilip saklanır | Hedefin içinde ad sormak yükleyici kilidine takılabilir. İlk sürümdeki 200 ms'lik liste yenilemesi yeni modülleri kaçırıyordu |
 | Eşlenemeyen çağrı `dynamic` veya `unloaded` diye ayrılır | `dynamic` gerçekten modül dışı koddur; `unloaded` kapatılmış normal bir DLL'dir, enjekte kod sanılmamalı |
+
+# Türkçe arayüz: ne, neden
+
+| Ne | Neden |
+|---|---|
+| Çeviriler tek tabloda: `host/lang.c`, anahtar İngilizce metnin kendisi | Eksik çeviri İngilizce görünür, program bozulmaz; yeni metin için tek satır yeter |
+| Pencereler ilk açıldıkları anda (`WH_CBT`) çevrilir | Her pencerenin koduna ayrı ayrı dokunmak gerekmez |
+| `lang.c` UTF-8 BOM ile kayıtlıdır | Visual Studio Türkçe harfleri ancak böyle doğru okur; dosyayı bu biçimde kaydet |
+| API adları, argümanlar ve asistan kanalı çevrilmez | Belgelerde aranabilir kalsın, betikler dile göre bozulmasın |
+
+`%s`, `%u` gibi alanların sırası ve türü çeviride aynı kalmalıdır; yoksa program çökebilir.

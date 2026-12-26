@@ -10,6 +10,7 @@ Win64 API monitor that hooks a target process using Export Address Table (EAT) a
 - **80+ monitored APIs** -- file, process, memory, registry, network, HTTP, TLS (Schannel), certificate, signature and crypto operations
 - **Data capture** -- sent and received socket data, TLS plaintext, hash inputs and keys, shown as hex + ASCII (Config -> Buffer Capture)
 - **Hidden code scan** -- finds injected or unpacked programs that belong to no module, also in processes the target wrote into
+- **English and Turkish interface** -- follows the Windows language; change it in Config -> Language
 - **Assistant control** -- optional local control channel and MCP server, see [docs/ASSISTANT.md](docs/ASSISTANT.md)
 - **Jail system** -- per-hook Allow/Log/Block/Ask policy with pattern-based rules
 - **Colored log output** -- Rich Edit control with per-category coloring and file logging

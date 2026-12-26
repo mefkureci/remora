@@ -3,6 +3,7 @@
 #include <psapi.h>
 #include <stdio.h>
 #include <ctype.h>
+#include "lang.h"
 #include "memview.h"
 #include "logger.h"
 #include "dasmWnd/dasm.h"
@@ -415,7 +416,7 @@ static void DoDumpRegion(HWND hwnd) {
     if (endAddr <= startAddr || !g_remoteProcess) return;
     UINT64 size = endAddr - startAddr;
     if (size > 256 * 1024 * 1024) {
-        MessageBoxA(hwnd, "Region too large (max 256 MB).", "Dump", MB_OK | MB_ICONWARNING);
+        MessageBoxA(hwnd, T("Region too large (max 256 MB)."), T("Dump"), MB_OK | MB_ICONWARNING);
         return;
     }
 
@@ -822,7 +823,8 @@ static LRESULT CALLBACK HexViewProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         AppendMenuA(hCtx, MF_STRING, IDM_MV_DUMP, "Dump Region...");
         POINT pt;
         GetCursorPos(&pt);
-        int cmd = TrackPopupMenu(hCtx, TPM_RIGHTBUTTON | TPM_RETURNCMD, pt.x, pt.y, 0, hwnd, NULL);
+        LangMenu(hCtx);
+    int cmd = TrackPopupMenu(hCtx, TPM_RIGHTBUTTON | TPM_RETURNCMD, pt.x, pt.y, 0, hwnd, NULL);
         DestroyMenu(hCtx);
         switch (cmd) {
         case IDM_MV_COPY:
@@ -1224,6 +1226,7 @@ static void ShowListBoxContextMenu(HWND hList, LPARAM lParam)
     HMENU hCtx = CreatePopupMenu();
     AppendMenuA(hCtx, MF_STRING, IDM_LB_COPY_ROW, "Copy Row");
     AppendMenuA(hCtx, MF_STRING, IDM_LB_COPY_VIEW, "Copy All");
+    LangMenu(hCtx);
     int cmd = TrackPopupMenu(hCtx, TPM_RIGHTBUTTON | TPM_RETURNCMD, pt.x, pt.y, 0, hList, NULL);
     DestroyMenu(hCtx);
 
@@ -1238,13 +1241,13 @@ static void RefreshStackView(HWND hList)
     SendMessageA(hList, LB_RESETCONTENT, 0, 0);
 
     if (!g_svThread) {
-        SendMessageA(hList, LB_ADDSTRING, 0, (LPARAM)"(no target thread)");
+        SendMessageA(hList, LB_ADDSTRING, 0, (LPARAM)T("(no target thread)"));
         return;
     }
 
     DWORD sc = SuspendThread(g_svThread);
     if (sc == (DWORD)-1) {
-        SendMessageA(hList, LB_ADDSTRING, 0, (LPARAM)"(failed to suspend thread)");
+        SendMessageA(hList, LB_ADDSTRING, 0, (LPARAM)T("(failed to suspend thread)"));
         return;
     }
 
@@ -1252,7 +1255,7 @@ static void RefreshStackView(HWND hList)
     ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
     if (!GetThreadContext(g_svThread, &ctx)) {
         ResumeThread(g_svThread);
-        SendMessageA(hList, LB_ADDSTRING, 0, (LPARAM)"(GetThreadContext failed)");
+        SendMessageA(hList, LB_ADDSTRING, 0, (LPARAM)T("(GetThreadContext failed)"));
         return;
     }
 
@@ -1473,7 +1476,7 @@ static void RefreshModuleMap(HWND hList)
     SendMessageA(hList, LB_ADDSTRING, 0, (LPARAM)"----------------------------------------------------------------------");
 
     if (!g_mmProcess) {
-        SendMessageA(hList, LB_ADDSTRING, 0, (LPARAM)"(no target process)");
+        SendMessageA(hList, LB_ADDSTRING, 0, (LPARAM)T("(no target process)"));
         return;
     }
 

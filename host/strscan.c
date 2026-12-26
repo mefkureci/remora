@@ -3,6 +3,7 @@
 #include <psapi.h>
 #include <stdio.h>
 #include <ctype.h>
+#include "lang.h"
 #include "strscan.h"
 #include "memview.h"
 
@@ -123,7 +124,7 @@ static void ScanBuffer(BYTE* buf, SIZE_T size, UINT_PTR baseAddr, int minLen)
 static void DoScan(int minLen)
 {
     if (!g_ssProcess) {
-        MessageBoxA(g_ssHwnd, "No target process.", "String Scan", MB_OK | MB_ICONWARNING);
+        MessageBoxA(g_ssHwnd, T("No target process."), T("String Scan"), MB_OK | MB_ICONWARNING);
         return;
     }
 
@@ -141,7 +142,7 @@ static void DoScan(int minLen)
     }
 
     if (!base || !size) {
-        MessageBoxA(g_ssHwnd, "Cannot determine target image.", "String Scan", MB_OK | MB_ICONWARNING);
+        MessageBoxA(g_ssHwnd, T("Cannot determine target image."), T("String Scan"), MB_OK | MB_ICONWARNING);
         return;
     }
 
@@ -223,7 +224,7 @@ static void PopulateList(const char* filter)
     InvalidateRect(g_ssListView, NULL, TRUE);
 
     char countBuf[64];
-    sprintf(countBuf, "%d / %d strings", displayed, g_ssResultCount);
+    sprintf(countBuf, T("%d / %d strings"), displayed, g_ssResultCount);
     SetWindowTextA(g_ssCountLabel, countBuf);
 }
 
@@ -327,7 +328,7 @@ static LRESULT CALLBACK StrScanWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             int minLen = atoi(minBuf);
             if (minLen < 1) minLen = 4;
 
-            SetWindowTextA(g_ssCountLabel, "Scanning...");
+            SetWindowTextA(g_ssCountLabel, T("Scanning..."));
             UpdateWindow(g_ssCountLabel);
 
             DoScan(minLen);

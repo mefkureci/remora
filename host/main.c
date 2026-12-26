@@ -14,6 +14,7 @@
 #include <strsafe.h>
 
 #pragma comment(lib, "psapi.lib")
+#include "lang.h"
 #include "resource.h"
 #include "logger.h"
 #include "process.h"
@@ -429,7 +430,7 @@ static BOOL ShowOpenTargetDialog(HWND hwndParent, OpenTargetResult *result) {
     ofn.lpstrFile = result->exe_path;
     ofn.nMaxFile = MAX_PATH;
     ofn.lpstrInitialDir = init_dir;
-    ofn.lpstrTitle = "Open Target";
+    ofn.lpstrTitle = T("Open Target");
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY |
                 OFN_ENABLEHOOK | OFN_ENABLETEMPLATE | OFN_ENABLESIZING | OFN_EXPLORER;
     ofn.lpfnHook = OFNHookProc;
@@ -529,7 +530,7 @@ static LRESULT CALLBACK StackDlgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
 
 static void ShowStackDialog(HWND hwndParent) {
     if (g_ask_stack_count == 0 || !g_target.hProcess) {
-        MessageBoxA(hwndParent, "No stack frames available.", "Stack Trace", MB_ICONINFORMATION);
+        MessageBoxA(hwndParent, T("No stack frames available."), T("Stack Trace"), MB_ICONINFORMATION);
         return;
     }
 
@@ -771,7 +772,7 @@ static LRESULT CALLBACK JailPoliciesWndProc(HWND hwnd, UINT msg, WPARAM wParam, 
         for (int b = 0; b < 5; b++) {
             HWND hBtn = CreateWindowExA(0, "BUTTON", btns[b].text,
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
-                btns[b].x, btnY, 64, 26, hwnd, (HMENU)(INT_PTR)btns[b].id, hInst, NULL);
+                btns[b].x, btnY, 68, 26, hwnd, (HMENU)(INT_PTR)btns[b].id, hInst, NULL);
             SendMessage(hBtn, WM_SETFONT, (WPARAM)hFont, TRUE);
         }
         return 0;
@@ -1176,9 +1177,9 @@ static void ScanHiddenToLog(DWORD pid, HANDLE hProcess) {
         LoggerAppendFmt(f[i].has_pe ? LOG_COLOR_BLOCK : LOG_COLOR_WARN,
             "[SCAN] PID=%u 0x%016llX size=0x%llX prot=0x%X %s%s%s %s\n",
             pid, (unsigned long long)f[i].base, (unsigned long long)f[i].region_size, f[i].protect,
-            f[i].has_pe ? "PROGRAM (PE header)" : "code outside any module",
-            f[i].mz_erased ? ", MZ erased" : "",
-            f[i].type == MEM_IMAGE ? ", unlisted image" : "", f[i].file);
+            T(f[i].has_pe ? "PROGRAM (PE header)" : "code outside any module"),
+            f[i].mz_erased ? T(", MZ erased") : "",
+            f[i].type == MEM_IMAGE ? T(", unlisted image") : "", f[i].file);
     }
     LoggerAppendFmt(LOG_COLOR_INFO, "[SCAN] PID=%u: %d finding(s)\n", pid, shown);
     free(f);
@@ -1483,6 +1484,7 @@ static LRESULT CALLBACK RichEditSubclassProc(HWND hWnd, UINT msg, WPARAM wParam,
             HMENU hPop = CreatePopupMenu();
             AppendMenuA(hPop, MF_STRING, 1, "Copy");
             int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
+            LangMenu(hPop);
             int cmd = TrackPopupMenu(hPop, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, hWnd, NULL);
             DestroyMenu(hPop);
             if (cmd == 1)
@@ -2220,6 +2222,7 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                         EnableMenuItem(GetMenu(hWnd), IDM_FILE_TERMINATE, MF_BYCOMMAND | MF_GRAYED);
                         ModifyMenuA(GetMenu(hWnd), IDM_EDIT_SUSPEND, MF_BYCOMMAND | MF_STRING,
                             IDM_EDIT_SUSPEND, "&Suspend Target\tF12");
+                        LangMenu(GetMenu(hWnd));
                         EnableMenuItem(GetMenu(hWnd), IDM_EDIT_SUSPEND, MF_BYCOMMAND | MF_GRAYED);
                         EnableMenuItem(GetMenu(hWnd), IDM_CFG_BUFCAPTURE, MF_BYCOMMAND | MF_GRAYED);
                         CheckMenuItem(GetMenu(hWnd), IDM_CFG_BUFCAPTURE, MF_UNCHECKED);
@@ -2232,6 +2235,7 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                                 LoggerAppend("[*] Target resumed.\n", LOG_COLOR_INFO);
                                 ModifyMenuA(GetMenu(hWnd), IDM_EDIT_SUSPEND, MF_BYCOMMAND | MF_STRING,
                                     IDM_EDIT_SUSPEND, "&Suspend Target\tF12");
+                        LangMenu(GetMenu(hWnd));
                             } else {
                                 LoggerAppend("[!] Failed to resume target.\n", LOG_COLOR_BLOCK);
                             }
@@ -2240,6 +2244,7 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                                 LoggerAppend("[*] Target suspended.\n", LOG_COLOR_WARN);
                                 ModifyMenuA(GetMenu(hWnd), IDM_EDIT_SUSPEND, MF_BYCOMMAND | MF_STRING,
                                     IDM_EDIT_SUSPEND, "&Resume Target\tF12");
+                        LangMenu(GetMenu(hWnd));
                             } else {
                                 LoggerAppend("[!] Failed to suspend target.\n", LOG_COLOR_BLOCK);
                             }
@@ -2354,6 +2359,18 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                     HMENU hMenu = GetMenu(hWnd);
                     CheckMenuItem(hMenu, IDM_CFG_SILENCE_BORING,
                         g_silence_boring ? MF_CHECKED : MF_UNCHECKED);
+                    break;
+                }
+                case IDM_CFG_LANG_EN:
+                case IDM_CFG_LANG_TR: {
+                    BOOL tr = LOWORD(wParam) == IDM_CFG_LANG_TR;
+                    char ini[MAX_PATH];
+                    GetConfigIniPath(ini, MAX_PATH);
+                    LangSave(ini, tr);
+                    CheckMenuRadioItem(GetMenu(hWnd), IDM_CFG_LANG_EN, IDM_CFG_LANG_TR,
+                        LOWORD(wParam), MF_BYCOMMAND);
+                    MessageBoxA(hWnd, T("The new language is used the next time Remora starts."),
+                        "Remora Hook", MB_ICONINFORMATION);
                     break;
                 }
                 case IDM_CFG_SAVEPOS: {
@@ -2620,6 +2637,7 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             EnableMenuItem(GetMenu(hWnd), IDM_FILE_TERMINATE, MF_BYCOMMAND | MF_GRAYED);
             ModifyMenuA(GetMenu(hWnd), IDM_EDIT_SUSPEND, MF_BYCOMMAND | MF_STRING,
                 IDM_EDIT_SUSPEND, "&Suspend Target\tF12");
+                        LangMenu(GetMenu(hWnd));
             EnableMenuItem(GetMenu(hWnd), IDM_EDIT_SUSPEND, MF_BYCOMMAND | MF_GRAYED);
             EnableMenuItem(GetMenu(hWnd), IDM_CFG_BUFCAPTURE, MF_BYCOMMAND | MF_GRAYED);
             CheckMenuItem(GetMenu(hWnd), IDM_CFG_BUFCAPTURE, MF_UNCHECKED);
@@ -2671,9 +2689,9 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                 NMTTDISPINFOA *di = (NMTTDISPINFOA *)lParam;
                 if (di->hdr.idFrom == IDM_TB_START) {
                     switch (g_tb_state) {
-                        case TB_STATE_LOADING: di->lpszText = "Loading..."; break;
-                        case TB_STATE_READY:   di->lpszText = "Start Execution"; break;
-                        default:               di->lpszText = "Open Target"; break;
+                        case TB_STATE_LOADING: di->lpszText = (LPSTR)T("Loading..."); break;
+                        case TB_STATE_READY:   di->lpszText = (LPSTR)T("Start Execution"); break;
+                        default:               di->lpszText = (LPSTR)T("Open Target"); break;
                     }
                 } else {
                     static const char *filt_tips[FILT_COUNT] = {
@@ -2682,7 +2700,7 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                     };
                     int idx = (int)(di->hdr.idFrom - IDM_TB_FILT_BASE);
                     if (idx >= 0 && idx < FILT_COUNT)
-                        di->lpszText = (LPSTR)filt_tips[idx];
+                        di->lpszText = (LPSTR)T(filt_tips[idx]);
                 }
             }
             return 0;
@@ -2760,10 +2778,24 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
         sy = (GetSystemMetrics(SM_CYSCREEN) - wh) / 2;
     }
 
+    char lang_ini[MAX_PATH];
+    GetConfigIniPath(lang_ini, MAX_PATH);
+    LangInit(lang_ini);
+
     g_hWnd = CreateWindow("RemoraMain", "Remora Hook",
         WS_OVERLAPPEDWINDOW, sx, sy, ww, wh,
         NULL, NULL, hInst, NULL);
 
+    CheckMenuRadioItem(GetMenu(g_hWnd), IDM_CFG_LANG_EN, IDM_CFG_LANG_TR,
+        LangIsTurkish() ? IDM_CFG_LANG_TR : IDM_CFG_LANG_EN, MF_BYCOMMAND);
+    {
+        MENUITEMINFOW mi = { sizeof(mi) };   /* the .rc file is plain ASCII */
+        mi.fMask = MIIM_STRING;
+        mi.dwTypeData = L"T\u00FCrk\u00E7e";
+        SetMenuItemInfoW(GetMenu(g_hWnd), IDM_CFG_LANG_TR, FALSE, &mi);
+    }
+    LangMenu(GetMenu(g_hWnd));
+    LangWindow(g_hWnd);
     ShowWindow(g_hWnd, nShow);
     UpdateWindow(g_hWnd);
 

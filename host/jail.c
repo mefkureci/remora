@@ -1,3 +1,4 @@
+#include "lang.h"
 #include "jail.h"
 #include "hook_defs.h"
 #include "jail_shared.h"
@@ -151,7 +152,7 @@ static INT_PTR CALLBACK CondDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPARAM lp) {
         int partner = get_aw_partner(g_cond_hook_idx);
         if (partner >= 0 && nlen > 0 && display[nlen - 1] == 'A')
             display[nlen - 1] = 0;
-        wsprintfA(title, "Condition - %s", display);
+        wsprintfA(title, T("Condition - %s"), display);
         SetWindowTextA(hDlg, title);
         SetDlgItemTextA(hDlg, IDC_COND_EDIT, g_conditions[g_cond_hook_idx]);
         HWND hEdit = GetDlgItem(hDlg, IDC_COND_EDIT);

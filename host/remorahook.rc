@@ -77,6 +77,11 @@ BEGIN
         MENUITEM "&Break at OEP",                IDM_CFG_BREAK_OEP, CHECKED
         MENUITEM "Silence &Boring APIs (next run)", IDM_CFG_SILENCE_BORING
         MENUITEM SEPARATOR
+        POPUP "Lan&guage"
+        BEGIN
+            MENUITEM "English",               IDM_CFG_LANG_EN
+            MENUITEM "Turkce",                IDM_CFG_LANG_TR
+        END
         MENUITEM "Save Window &Position",       IDM_CFG_SAVEPOS
         MENUITEM "Save &Settings",              IDM_CFG_SAVESETTINGS
     END

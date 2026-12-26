@@ -1,3 +1,4 @@
+#include "lang.h"
 #include "logger.h"
 #include <richedit.h>
 #include <stdio.h>
@@ -61,6 +62,7 @@ void LoggerShutdown(void) {
 void LoggerAppend(const char *text, COLORREF color) {
     if (!g_hRichEdit) return;
 
+    text = T(text);
     EnterCriticalSection(&g_cs);
 
     if (g_backingFile != INVALID_HANDLE_VALUE) {
@@ -195,7 +197,7 @@ void LoggerAppendFmt(COLORREF color, const char *fmt, ...) {
     char buf[2048];
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(buf, sizeof(buf), fmt, ap);
+    vsnprintf(buf, sizeof(buf), T(fmt), ap);
     va_end(ap);
     LoggerAppend(buf, color);
 }
