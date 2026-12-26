@@ -39,6 +39,13 @@ BOOL IpcClientSend(IpcClient *cli, const IPC_MSG_HEADER *hdr, const void *extra,
     BYTE *buf = use_heap ? (BYTE *)HeapAlloc(GetProcessHeap(), 0, total) : (BYTE *)alloca(total);
     if (!buf) return FALSE;
     memcpy(buf, hdr, sizeof(IPC_MSG_HEADER));
+    /* Only here is the caller certain to be mapped: once we return, its DLL may
+       unload or the process may exit before the host can look. */
+    if (hdr->ret_addr) {
+        MEMORY_BASIC_INFORMATION mbi;
+        if (VirtualQuery((void *)(UINT_PTR)hdr->ret_addr, &mbi, sizeof(mbi)) && mbi.Type == MEM_IMAGE)
+            ((IPC_MSG_HEADER *)buf)->caller_base = (UINT64)(UINT_PTR)mbi.AllocationBase;
+    }
     if (extra && extra_len > 0)
         memcpy(buf + sizeof(IPC_MSG_HEADER), extra, extra_len);
     BOOL ok;

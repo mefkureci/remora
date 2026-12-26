@@ -46,6 +46,6 @@ Bulgu kanıt değildir: .NET ve tarayıcılar gibi çalışırken kod üreten pr
 | Ne | Neden |
 |---|---|
 | Her çağrıya `modül + RVA` eklendi | Mutlak adres her çalıştırmada değişir (ASLR), RVA değişmez; x64dbg'de aynı yere gidilebilir |
-| Adres, olay geldiği anda IPC thread'inde çözülür | Kısa ömürlü program arayüz satırı gösterene kadar kapanabilir |
-| Modül listesi yerine `VirtualQueryEx` + `GetMappedFileName` kullanılır | İlk sürüm listeyi 200 ms'de bir yeniliyordu; yeni yüklenen modüllerin çağrıları eşlenmeden kalıyordu. |
-| Eşlenemeyen çağrı `dynamic` veya `gone` diye ayrılır | `dynamic` gerçekten modül dışı koddur. `gone` ise hemen kapatılan DLL gibi artık bellekte olmayan yerdir; enjekte kod sanılmamalı |
+| Çağıranın modül tabanı, hook'un içinde (`IpcClientSend`) bulunur | Dışarıdan bakmak yarışa açıktı: DLL hemen kapanınca veya program çıkınca bakılacak bellek kalmıyordu. Çağrı anında çağıran kesinlikle bellektedir |
+| Modül adı Remora tarafında `VirtualQueryEx` + `GetMappedFileName` ile öğrenilip saklanır | Hedefin içinde ad sormak yükleyici kilidine takılabilir. İlk sürümdeki 200 ms'lik liste yenilemesi yeni modülleri kaçırıyordu |
+| Eşlenemeyen çağrı `dynamic` veya `unloaded` diye ayrılır | `dynamic` gerçekten modül dışı koddur; `unloaded` kapatılmış normal bir DLL'dir, enjekte kod sanılmamalı |

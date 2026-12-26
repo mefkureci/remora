@@ -253,9 +253,7 @@ static void EnableStartButton(BOOL enable) {
 }
 
 typedef struct {
-    char module[MODMAP_NAME_MAX];  /* caller as module + rva; "" if none */
-    UINT64 rva;
-    ModMapResult where;
+    char module[MODMAP_NAME_MAX];  /* image that made the call; "" if none or unknown */
     IPC_MSG_HEADER hdr;
     char extra[512];
 } IpcQueueEntry;
@@ -584,14 +582,12 @@ static void OnIpcMessage(const IPC_MSG_HEADER *hdr, const void *extra, void *use
     IpcQueueEntry *entry = (IpcQueueEntry *)malloc(offsetof(IpcQueueEntry, extra) + need + 1);
     if (!entry) return;
     entry->module[0] = 0;
-    entry->rva = 0;
-    entry->where = MODMAP_GONE;
     if (hdr->msg_type == MSG_DLL_LOADED && hdr->args[0])
         ModMapLoaded(g_target.pid, hdr->args[0]);
     if (hdr->msg_type == MSG_HOOK_READY)
         ModMapPreload(g_target.pid);
-    if (hdr->ret_addr)
-        entry->where = ModMapResolve(g_target.pid, hdr->ret_addr, entry->module, &entry->rva);
+    if (hdr->caller_base)
+        ModMapName(g_target.pid, hdr->caller_base, entry->module);
     memcpy(&entry->hdr, hdr, sizeof(IPC_MSG_HEADER));
     if (extra_len > 0) {
         memcpy(entry->extra, extra, extra_len);
@@ -1190,13 +1186,12 @@ static void ScanHiddenToLog(DWORD pid, HANDLE hProcess) {
 
 static void ProcessIpcMessage(IpcQueueEntry *entry) {
     IPC_MSG_HEADER *hdr = &entry->hdr;
-    ControlRecordIpc(hdr, entry->extra, entry->module, entry->rva,
-        entry->where == MODMAP_DYNAMIC);
+    ControlRecordIpc(hdr, entry->extra, entry->module);
     char where[MODMAP_NAME_MAX + 32] = "";
     if (entry->module[0])
-        StringCchPrintfA(where, sizeof(where), " [%s+0x%I64X]", entry->module, entry->rva);
-    else if (entry->where == MODMAP_DYNAMIC)
-        strcpy(where, " [no module]");
+        StringCchPrintfA(where, sizeof(where), " [%s+0x%I64X]", entry->module, hdr->ret_addr - hdr->caller_base);
+    else if (hdr->ret_addr)
+        strcpy(where, hdr->caller_base ? " [unloaded DLL]" : " [no module]");
     if (hdr->msg_type == MSG_LOG_TEXT && hdr->hook_id == HOOK_WriteProcessMemory)
         InjectedTrack(entry->extra);
     if (hdr->msg_type == MSG_DLL_LOADED && strncmp(entry->extra, "[diag] OwnMemory: ", 18) == 0 &&

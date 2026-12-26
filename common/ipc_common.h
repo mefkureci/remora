@@ -66,6 +66,7 @@ typedef struct {
     DWORD tid;
     UINT64 timestamp;
     UINT64 ret_addr;
+    UINT64 caller_base;  /* image holding ret_addr, 0 if none; set by IpcClientSend */
     DWORD arg_count;
     UINT64 args[IPC_MAX_ARGS];
     UINT64 ret_value;

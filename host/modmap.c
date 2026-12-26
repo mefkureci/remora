@@ -34,22 +34,20 @@ static void forget(UINT64 base, UINT64 size) {
     g_mod_count = kept;
 }
 
-static const ModEntry *find_module(UINT64 addr) {
+static const ModEntry *find_module(UINT64 base) {
     for (int i = 0; i < g_mod_count; i++)
-        if (addr >= g_mods[i].base && addr - g_mods[i].base < g_mods[i].size) return &g_mods[i];
+        if (g_mods[i].base == base) return &g_mods[i];
     return NULL;
 }
 
 /* Ask Windows what is mapped at addr, instead of relying on the loader's
    module list being up to date. */
-static const ModEntry *learn(UINT64 addr, ModMapResult *why) {
+static const ModEntry *learn(UINT64 addr) {
     MEMORY_BASIC_INFORMATION mbi;
     char path[MAX_PATH];
     ModEntry m;
-    *why = MODMAP_GONE;
     if (VirtualQueryEx(g_mod_process, (void *)(UINT_PTR)addr, &mbi, sizeof(mbi)) != sizeof(mbi) ||
-        mbi.State != MEM_COMMIT) return NULL;
-    if (mbi.Type != MEM_IMAGE) { *why = MODMAP_DYNAMIC; return NULL; }
+        mbi.State != MEM_COMMIT || mbi.Type != MEM_IMAGE) return NULL;
     BYTE *base = (BYTE *)mbi.AllocationBase;
     if (!GetMappedFileNameA(g_mod_process, base, path, sizeof(path))) return NULL;
     path[sizeof(path) - 1] = 0;
@@ -64,7 +62,6 @@ static const ModEntry *learn(UINT64 addr, ModMapResult *why) {
 
     forget(m.base, m.size);
     if (g_mod_count >= MODMAP_MAX) return NULL;
-    *why = MODMAP_FOUND;
     g_mods[g_mod_count] = m;
     return &g_mods[g_mod_count++];
 }
@@ -72,26 +69,20 @@ static const ModEntry *learn(UINT64 addr, ModMapResult *why) {
 void ModMapPreload(DWORD pid) {
     HMODULE mods[MODMAP_MAX];
     DWORD needed = 0;
-    ModMapResult why;
     if (!open_process(pid) || !EnumProcessModules(g_mod_process, mods, sizeof(mods), &needed)) return;
     for (DWORD i = 0; i < needed / sizeof(HMODULE) && i < MODMAP_MAX; i++)
         if (!find_module((UINT64)(UINT_PTR)mods[i]))
-            learn((UINT64)(UINT_PTR)mods[i], &why);
+            learn((UINT64)(UINT_PTR)mods[i]);
 }
 
 void ModMapLoaded(DWORD pid, UINT64 base) {
     /* Always asked again: another module may have been here before. */
-    ModMapResult why;
-    if (open_process(pid)) learn(base, &why);
+    if (open_process(pid)) learn(base);
 }
 
-ModMapResult ModMapResolve(DWORD pid, UINT64 addr, char name[MODMAP_NAME_MAX], UINT64 *rva) {
-    ModMapResult why = MODMAP_GONE;
-    const ModEntry *m = find_module(addr);
+void ModMapName(DWORD pid, UINT64 base, char name[MODMAP_NAME_MAX]) {
+    const ModEntry *m = find_module(base);
+    if (!m && open_process(pid)) m = learn(base);
     name[0] = 0;
-    if (!m && open_process(pid)) m = learn(addr, &why);
-    if (!m) return why;
-    memcpy(name, m->name, MODMAP_NAME_MAX);
-    *rva = addr - m->base;
-    return MODMAP_FOUND;
+    if (m) memcpy(name, m->name, MODMAP_NAME_MAX);
 }

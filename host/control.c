@@ -83,8 +83,6 @@ typedef struct {
     BYTE *data;          /* NUL-terminated copy */
     DWORD len;
     char module[MODMAP_NAME_MAX];   /* of the caller; "" if none */
-    UINT64 rva;
-    BOOL dynamic;                   /* caller is code outside any image */
 } ControlEvent;
 
 static ControlEvent *g_events;
@@ -105,7 +103,7 @@ static void drop_oldest(void) {
 }
 
 static void record(const char *type, const IPC_MSG_HEADER *hdr, const void *data, DWORD len,
-                   const char *module, UINT64 rva, BOOL dynamic) {
+                   const char *module) {
     if (!g_enabled) return;
     BYTE *copy = (BYTE *)malloc((size_t)len + 1);
     if (!copy) return;
@@ -123,16 +121,14 @@ static void record(const char *type, const IPC_MSG_HEADER *hdr, const void *data
     e->data = copy;
     e->len = len;
     lstrcpynA(e->module, module, sizeof(e->module));
-    e->rva = rva;
-    e->dynamic = dynamic;
     g_event_bytes += len;
 }
 
 void ControlRecordInfo(const char *type, const char *text) {
-    record(type, NULL, text, (DWORD)strlen(text), "", 0, FALSE);
+    record(type, NULL, text, (DWORD)strlen(text), "");
 }
 
-void ControlRecordIpc(const IPC_MSG_HEADER *hdr, const void *extra, const char *module, UINT64 rva, BOOL dynamic) {
+void ControlRecordIpc(const IPC_MSG_HEADER *hdr, const void *extra, const char *module) {
     const char *type;
     switch (hdr->msg_type) {
     case MSG_HOOK_CALL:      type = "call"; break;
@@ -147,7 +143,7 @@ void ControlRecordIpc(const IPC_MSG_HEADER *hdr, const void *extra, const char *
         break;
     default: return;
     }
-    record(type, hdr, extra, extra ? hdr->extra_len : 0, module, rva, dynamic);
+    record(type, hdr, extra, extra ? hdr->extra_len : 0, module);
 }
 
 static void write_event(StrBuf *sb, const ControlEvent *e) {
@@ -161,10 +157,10 @@ static void write_event(StrBuf *sb, const ControlEvent *e) {
         if (e->module[0]) {
             SbAppend(sb, ",\"module\":");
             SbJson(sb, e->module);
-            SbFmt(sb, ",\"rva\":\"0x%I64X\"", e->rva);
         } else {
-            SbFmt(sb, ",\"module\":null,\"no_module\":\"%s\"", e->dynamic ? "dynamic" : "gone");
+            SbFmt(sb, ",\"module\":null,\"no_module\":\"%s\"", h->caller_base ? "unloaded" : "dynamic");
         }
+        if (h->caller_base) SbFmt(sb, ",\"rva\":\"0x%I64X\"", h->ret_addr - h->caller_base);
     }
     if (h->msg_type == MSG_HOOK_BUFFER) {
         SbFmt(sb, ",\"direction\":\"%s\",\"total\":%I64u,\"captured\":%u,\"hex\":\"",
