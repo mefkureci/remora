@@ -145,13 +145,13 @@ def events(since=0, max=200, api="", type="", contains="", hex=False):
             return {"state": page["state"], "events": found, "next": cursor, "more": page["more"], "lost": lost}
 
 
-def read_memory(address, size=256):
-    reply = send("read", address, size)
+def read_memory(address, size=256, pid=""):
+    reply = send("read", address, size, pid)
     reply["ascii"] = printable(bytes.fromhex(reply["hex"]))
     return reply
 
 
-def dump_memory(address, size, file):
+def dump_memory(address, size, file, pid=""):
     """Unreadable pages are written as zeros so file offsets stay correct."""
     base, size, missing = int(str(address), 0), int(str(size), 0), 0
     if not 0 < size <= 256 * 1024 * 1024:
@@ -161,7 +161,7 @@ def dump_memory(address, size, file):
         while offset < size:
             want = min(4096 - (base + offset) % 4096 if missing else 65536, size - offset)
             try:
-                data = bytes.fromhex(send("read", hex(base + offset), want)["hex"])
+                data = bytes.fromhex(send("read", hex(base + offset), want, pid)["hex"])
             except RemoraError as exc:
                 if "not readable" not in str(exc):
                     raise
@@ -219,8 +219,9 @@ TOOLS = {
     "answer": (lambda decision: send("answer", decision), "Answer the pending question shown by status.", {"decision": {"type": "string", "enum": ["allow", "block", "allow_all"]}}, ["decision"]),
     "modules": (lambda: send("modules"), "Loaded modules with base and size.", {}, []),
     "regions": (lambda: send("regions"), "Committed memory regions with protection.", {}, []),
-    "read_memory": (read_memory, "Read up to 65536 bytes.", {"address": d(S, "Such as 0x140001000"), "size": I}, ["address"]),
-    "dump_memory": (dump_memory, "Save a memory range to a new file (existing files are never overwritten).", {"address": S, "size": I, "file": S}, ["address", "size", "file"]),
+    "read_memory": (read_memory, "Read up to 65536 bytes.", {"address": d(S, "Such as 0x140001000"), "size": I, "pid": d(I, "Only for a process the target wrote into")}, ["address"]),
+    "dump_memory": (dump_memory, "Save a memory range to a new file (existing files are never overwritten).", {"address": S, "size": I, "file": S, "pid": d(I, "Only for a process the target wrote into")}, ["address", "size", "file"]),
+    "scan_hidden": (lambda: send("scan"), "Find code or whole programs in memory that belong to no loaded module, in the target and in every process it wrote into. Findings are leads, not proof: JIT compilers (.NET, browsers) also create such memory. Save one with dump_memory (use image_size when has_pe).", {}, []),
     "search_memory": (search_memory, "Find text (ASCII and UTF-16) or hex bytes in the target's memory; first 100 hits.", {"text": S, "hex": S}, []),
     "disassemble": (lambda address, count=20: send("disasm", address, count), "Disassemble instructions at an address.", {"address": S, "count": I}, ["address"]),
     "report": (lambda: send("report")["report"], "Text summary of files, registry, network, crypto and suspicious behaviour.", {}, []),

@@ -52,6 +52,7 @@ BEGIN
         MENUITEM "S&tack View",              IDM_VIEW_STACK
         MENUITEM "M&odule Map",              IDM_VIEW_MODULES
         MENUITEM "&Disassembly",             IDM_VIEW_DASM
+        MENUITEM "Scan for &Hidden Code",    IDM_VIEW_HIDDENSCAN
         MENUITEM SEPARATOR
         MENUITEM "Sand&box Report\tCtrl+B",   IDM_VIEW_SANDBOX_RPT
         MENUITEM SEPARATOR

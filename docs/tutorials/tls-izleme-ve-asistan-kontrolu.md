@@ -28,3 +28,15 @@ Wine, Remora'nın paylaşımlı bellek iznini (`OW`) kabul etmediği için bu iz
 2. `jail_defs.h`: varsayılan politikayı yaz.
 3. Handler'ı yaz ve ilgili `Register...Hooks` fonksiyonuna kaydet.
 4. DLL yeniyse `dllmain.c` içindeki başlangıç listesine ekle.
+
+# Bellekte gizli kod arama: ne, neden
+
+| Ne | Neden |
+|---|---|
+| `WriteProcessMemory` satırına hedef PID ve yazılan içerik eklendi | Enjekte edilen kopya doğrudan görülür |
+| Hedefin yazdığı process'in handle'ı açık tutulur | PID başka programa geçemez, tarama yanlış yere bakmaz |
+| Tarama yalnızca hedefe ve onun yazdığı process'lere izin verir | Asistan ilgisiz programların belleğini okuyamasın |
+| Remora kendi hook belleğini DLL'den öğrenip listeden çıkarır | Kendi kodumuz zararlı gibi görünmesin |
+| `MZ` silinmiş olsa da `PE` başlığı aranır | Zararlı yükleyiciler `MZ` işaretini sık siler |
+
+Bulgu kanıt değildir: .NET ve tarayıcılar gibi çalışırken kod üreten programlar da benzer bellek oluşturur.

@@ -28,6 +28,7 @@
 #include "summary.h"
 #include "sandbox_report.h"
 #include "control.h"
+#include "memscan.h"
 #include "dasmWnd/dasm_decode.h"
 
 #pragma comment(lib, "comctl32.lib")
@@ -70,6 +71,14 @@ static char g_last_args[1024] = {0};
 static SummaryAccumulator g_summary;
 static BOOL g_capture_on_launch = FALSE;  /* set by the control channel */
 static BOOL g_has_exit_code = FALSE;
+
+/* Other processes the target wrote into. The handle stays open until the next
+   launch, so the pid cannot be reused and memory stays reachable. */
+#define INJECTED_MAX 16
+static struct { DWORD pid; HANDLE hProcess; } g_injected[INJECTED_MAX];
+static int g_injected_count = 0;
+static UINT64 g_own_memory[4];   /* executable memory allocated by hookdll */
+static int g_own_memory_count = 0;
 static DWORD g_exit_code = 0;
 
 static BOOL g_break_at_oep = TRUE;
@@ -1116,9 +1125,63 @@ static void LogHexDump(const BYTE *data, DWORD len) {
     }
 }
 
+static void InjectedReset(void) {
+    for (int i = 0; i < g_injected_count; i++)
+        CloseHandle(g_injected[i].hProcess);
+    g_injected_count = 0;
+    g_own_memory_count = 0;
+}
+
+static void InjectedTrack(const char *text) {
+    const char *p = strstr(text, "pid=");
+    DWORD pid = p ? strtoul(p + 4, NULL, 10) : 0;
+    if (!pid || pid == g_target.pid || strstr(text, "-> TRUE") == NULL) return;
+    for (int i = 0; i < g_injected_count; i++)
+        if (g_injected[i].pid == pid) return;
+    if (g_injected_count >= INJECTED_MAX) return;
+    HANDLE h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+    if (!h) return;
+    g_injected[g_injected_count].pid = pid;
+    g_injected[g_injected_count++].hProcess = h;
+    LoggerAppendFmt(LOG_COLOR_WARN, "[!] Target wrote into another process (PID=%u) -- "
+        "use View -> Scan for Hidden Code\n", pid);
+}
+
+static BOOL IsOwnMemory(DWORD pid, UINT64 base) {
+    if (pid != g_target.pid) return FALSE;
+    for (int i = 0; i < g_own_memory_count; i++)
+        if (g_own_memory[i] == base) return TRUE;
+    return FALSE;
+}
+
+#define SCAN_MAX 256
+
+static void ScanHiddenToLog(DWORD pid, HANDLE hProcess) {
+    MemFinding *f = (MemFinding *)malloc(SCAN_MAX * sizeof(MemFinding));
+    if (!f) return;
+    int n = MemScanHidden(hProcess, f, SCAN_MAX), shown = 0;
+    for (int i = 0; i < n; i++) {
+        if (IsOwnMemory(pid, f[i].base)) continue;
+        shown++;
+        LoggerAppendFmt(f[i].has_pe ? LOG_COLOR_BLOCK : LOG_COLOR_WARN,
+            "[SCAN] PID=%u 0x%016llX size=0x%llX prot=0x%X %s%s%s %s\n",
+            pid, (unsigned long long)f[i].base, (unsigned long long)f[i].region_size, f[i].protect,
+            f[i].has_pe ? "PROGRAM (PE header)" : "code outside any module",
+            f[i].mz_erased ? ", MZ erased" : "",
+            f[i].type == MEM_IMAGE ? ", unlisted image" : "", f[i].file);
+    }
+    LoggerAppendFmt(LOG_COLOR_INFO, "[SCAN] PID=%u: %d finding(s)\n", pid, shown);
+    free(f);
+}
+
 static void ProcessIpcMessage(IpcQueueEntry *entry) {
     IPC_MSG_HEADER *hdr = &entry->hdr;
     ControlRecordIpc(hdr, entry->extra);
+    if (hdr->msg_type == MSG_LOG_TEXT && hdr->hook_id == HOOK_WriteProcessMemory)
+        InjectedTrack(entry->extra);
+    if (hdr->msg_type == MSG_DLL_LOADED && strncmp(entry->extra, "[diag] OwnMemory: ", 18) == 0 &&
+        g_own_memory_count < (int)_countof(g_own_memory))
+        g_own_memory[g_own_memory_count++] = _strtoui64(entry->extra + 18, NULL, 0);
     SummaryAccumulate(&g_summary, hdr, entry->extra,
         (hdr->extra_len > 0) ? hdr->extra_len : 0);
     switch (hdr->msg_type) {
@@ -1360,6 +1423,7 @@ static void LaunchTarget(const char *path, const char *args) {
         LoggerClear();
     SummaryInit(&g_summary);
     g_has_exit_code = FALSE;
+    InjectedReset();
     ControlRecordInfo("launch", path);
     ToolbarUpdateIcon(TB_STATE_LOADING);
     EnableStartButton(FALSE);
@@ -1593,14 +1657,61 @@ static void CtlShowOriginalEntry(BOOL show) {
     FlushInstructionCache(g_target.hProcess, (void *)(UINT_PTR)g_target.ep_addr, 2);
 }
 
-static void CtlRead(StrBuf *sb, const char *addr_text, const char *size_text) {
+/* Empty pid means the target; otherwise only processes it wrote into. */
+static HANDLE CtlProcess(const char *pid_text) {
+    DWORD pid = strtoul(pid_text, NULL, 10);
+    if (!pid || (g_target.hProcess && pid == g_target.pid)) return g_target.hProcess;
+    for (int i = 0; i < g_injected_count; i++)
+        if (g_injected[i].pid == pid) return g_injected[i].hProcess;
+    return NULL;
+}
+
+static void CtlScanOne(StrBuf *sb, DWORD pid, HANDLE hProcess, BOOL *first) {
+    MemFinding *f = (MemFinding *)malloc(SCAN_MAX * sizeof(MemFinding));
+    if (!f) { sb->failed = TRUE; return; }
+    int n = MemScanHidden(hProcess, f, SCAN_MAX);
+    for (int i = 0; i < n; i++) {
+        BYTE head[64];
+        SIZE_T got = 0;
+        if (IsOwnMemory(pid, f[i].base)) continue;
+        SbFmt(sb, "%s{\"pid\":%u,\"base\":\"0x%I64X\",\"region_size\":%I64u,\"protect\":\"0x%X\",\"type\":\"%s\","
+            "\"executable\":%s,\"has_pe\":%s,\"mz_erased\":%s,\"machine\":\"%s\",\"image_size\":%u,\"file\":",
+            *first ? "" : ",", pid, f[i].base, f[i].region_size, f[i].protect,
+            f[i].type == MEM_IMAGE ? "image" : f[i].type == MEM_MAPPED ? "mapped" : "private",
+            f[i].executable ? "true" : "false", f[i].has_pe ? "true" : "false", f[i].mz_erased ? "true" : "false",
+            f[i].machine == IMAGE_FILE_MACHINE_AMD64 ? "x64" : f[i].machine == IMAGE_FILE_MACHINE_I386 ? "x86" : "",
+            f[i].image_size);
+        SbJson(sb, f[i].file);
+        SbAppend(sb, ",\"head\":\"");
+        if (ReadProcessMemory(hProcess, (void *)(UINT_PTR)f[i].base, head, sizeof(head), &got))
+            SbHex(sb, head, got);
+        SbAppend(sb, "\"}");
+        *first = FALSE;
+    }
+    free(f);
+}
+
+static void CtlScan(StrBuf *sb) {
+    BOOL first = TRUE;
+    SbAppend(sb, "{\"ok\":true,\"scanned\":[");
+    if (g_target.hProcess) SbFmt(sb, "%u", g_target.pid);
+    for (int i = 0; i < g_injected_count; i++)
+        SbFmt(sb, "%s%u", (i || g_target.hProcess) ? "," : "", g_injected[i].pid);
+    SbAppend(sb, "],\"findings\":[");
+    if (g_target.hProcess) CtlScanOne(sb, g_target.pid, g_target.hProcess, &first);
+    for (int i = 0; i < g_injected_count; i++)
+        CtlScanOne(sb, g_injected[i].pid, g_injected[i].hProcess, &first);
+    SbAppend(sb, "]}");
+}
+
+static void CtlRead(StrBuf *sb, HANDLE hProcess, const char *addr_text, const char *size_text) {
     UINT64 addr = _strtoui64(addr_text, NULL, 0);
     DWORD size = strtoul(size_text, NULL, 0);
     if (size == 0 || size > 65536) { CtlError(sb, "size must be 1..65536"); return; }
     BYTE *buf = (BYTE *)malloc(size);
     if (!buf) { CtlError(sb, "out of memory"); return; }
     SIZE_T got = 0;
-    ReadProcessMemory(g_target.hProcess, (void *)(UINT_PTR)addr, buf, size, &got);
+    ReadProcessMemory(hProcess, (void *)(UINT_PTR)addr, buf, size, &got);
     if (got == 0) {
         CtlError(sb, "memory not readable");
     } else {
@@ -1792,6 +1903,17 @@ static void ControlExecute(ControlRequest *req) {
         return;
     }
 
+    if (strcmp(cmd, "scan") == 0) {
+        if (!g_target.hProcess && g_injected_count == 0) { CtlError(sb, "no target is running"); return; }
+        CtlScan(sb);
+        return;
+    }
+    if (strcmp(cmd, "read") == 0 && f[3][0]) { /* address, size, pid */
+        HANDLE h = CtlProcess(f[3]);
+        if (!h) { CtlError(sb, "pid is neither the target nor a process it wrote into"); return; }
+        if (h != g_target.hProcess) { CtlRead(sb, h, f[1], f[2]); return; }
+    }
+
     /* Everything below needs a live target */
     static const char *live[] = { "run", "suspend", "resume", "terminate", "capture", "answer",
                                   "modules", "regions", "read", "search", "disasm" };
@@ -1802,7 +1924,7 @@ static void ControlExecute(ControlRequest *req) {
     if (strcmp(cmd, "regions") == 0) { CtlRegions(sb); return; }
     if (strcmp(cmd, "read") == 0 || strcmp(cmd, "search") == 0 || strcmp(cmd, "disasm") == 0) {
         CtlShowOriginalEntry(TRUE);
-        if (cmd[0] == 'r')      CtlRead(sb, f[1], f[2]);
+        if (cmd[0] == 'r')      CtlRead(sb, g_target.hProcess, f[1], f[2]);
         else if (cmd[0] == 's') CtlSearch(sb, f[1]);
         else                    CtlDisasm(sb, f[1], f[2]);
         CtlShowOriginalEntry(FALSE);
@@ -2244,6 +2366,14 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                     break;
                 case IDM_VIEW_MODULES:
                     ModuleMapOpen(hWnd, g_target.hProcess);
+                    break;
+                case IDM_VIEW_HIDDENSCAN:
+                    if (!g_target.hProcess && g_injected_count == 0)
+                        LoggerAppend("[SCAN] No target is running.\n", LOG_COLOR_WARN);
+                    if (g_target.hProcess)
+                        ScanHiddenToLog(g_target.pid, g_target.hProcess);
+                    for (int i = 0; i < g_injected_count; i++)
+                        ScanHiddenToLog(g_injected[i].pid, g_injected[i].hProcess);
                     break;
                 case IDM_VIEW_DASM:
                     DasmOpen(hWnd, g_target.hProcess);

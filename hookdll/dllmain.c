@@ -379,6 +379,17 @@ static void HookInit(void) {
     install_bootstrap_hooks();
     send_diag("[diag] Bootstrap hooks installed");
 
+    /* Tell the host which executable memory is ours, for its hidden-code scan */
+    {
+        void *own[] = { EatHookGetPoolBase(), g_ldr_load_hook.trampoline, g_ldr_getproc_hook.trampoline };
+        for (int i = 0; i < 3; i++) {
+            char diag[64];
+            if (!own[i]) continue;
+            StringCchPrintfA(diag, sizeof(diag), "[diag] OwnMemory: 0x%I64X", (UINT64)(UINT_PTR)own[i]);
+            send_diag(diag);
+        }
+    }
+
     {
         DWORD iat_count = EatHookPatchIATsByName(GetModuleHandleA(NULL));
         char diag[128];

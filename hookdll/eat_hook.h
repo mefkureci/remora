@@ -24,6 +24,7 @@ void EatHookPatchAllIATsByName(void);
 void *EatHookGetOriginal(DWORD hook_id);
 void *EatHookSetOriginal(DWORD hook_id, void *addr);
 DWORD EatHookGetCount(void);
+void *EatHookGetPoolBase(void);
 DWORD EatHookGetOverflowCount(void);
 void EatHookPatchNewModule(HMODULE hMod, const char *dll_name);
 

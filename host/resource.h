@@ -17,6 +17,7 @@
 #define IDM_VIEW_STACK      214
 #define IDM_VIEW_MODULES    215
 #define IDM_VIEW_DASM       216
+#define IDM_VIEW_HIDDENSCAN 219
 #define IDM_VIEW_DEBUGLOG   220
 #define IDM_HELP_ABOUT      221
 

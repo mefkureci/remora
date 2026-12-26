@@ -12,6 +12,8 @@ extern JailAction RemoraAskJail(DWORD hook_id, const char *extra_text, void *ret
 extern JailAction RemoraEvalRules(DWORD hook_id, const char *str_field, UINT64 num_field);
 extern void *g_hook_handlers[];
 extern int RemoraIsInHook(void);
+extern void tls_set_in_hook(int val);
+extern void RemoraSendBuffer(DWORD hook_id, int buf_type, const void *data, DWORD data_len);
 
 #include "ipc_client.h"
 #include <strsafe.h>
@@ -302,20 +304,21 @@ static BOOL WINAPI hook_WriteProcessMemory(HANDLE proc, LPVOID base, LPCVOID buf
         fn_WriteProcessMemory orig = (fn_WriteProcessMemory)EatHookGetOriginal(HOOK_WriteProcessMemory);
         return orig(proc, base, buf, size, written);
     }
+    DWORD pid = GetProcessId(proc);
     JailAction action = RemoraEvalRules(HOOK_WriteProcessMemory, "", (UINT64)size);
     if ((int)action < 0)
         action = RemoraGetJailRaw(HOOK_WriteProcessMemory);
     if (action == JAIL_ASK) {
         char ask_buf[128];
-        StringCchPrintfA(ask_buf, sizeof(ask_buf), "WriteProcessMemory(proc=0x%I64X, addr=0x%I64X, %I64u bytes)",
-            (UINT64)(UINT_PTR)proc, (UINT64)(UINT_PTR)base, (UINT64)size);
+        StringCchPrintfA(ask_buf, sizeof(ask_buf), "WriteProcessMemory(proc=0x%I64X, pid=%u, addr=0x%I64X, %I64u bytes)",
+            (UINT64)(UINT_PTR)proc, pid, (UINT64)(UINT_PTR)base, (UINT64)size);
         action = RemoraAskJail(HOOK_WriteProcessMemory, ask_buf, _ReturnAddress());
     }
     if (action >= JAIL_BLOCK) {
         if (action >= JAIL_LOG) {
             char log_buf[256];
-            StringCchPrintfA(log_buf, sizeof(log_buf), "WriteProcessMemory(proc=0x%I64X, addr=0x%I64X, %I64u bytes) -> BLOCKED",
-                (UINT64)(UINT_PTR)proc, (UINT64)(UINT_PTR)base, (UINT64)size);
+            StringCchPrintfA(log_buf, sizeof(log_buf), "WriteProcessMemory(proc=0x%I64X, pid=%u, addr=0x%I64X, %I64u bytes) -> BLOCKED",
+                (UINT64)(UINT_PTR)proc, pid, (UINT64)(UINT_PTR)base, (UINT64)size);
             int log_len = (int)strlen(log_buf);
             IPC_MSG_HEADER msg = {0};
             msg.msg_type = MSG_LOG_TEXT;
@@ -330,9 +333,11 @@ static BOOL WINAPI hook_WriteProcessMemory(HANDLE proc, LPVOID base, LPCVOID buf
     fn_WriteProcessMemory orig = (fn_WriteProcessMemory)EatHookGetOriginal(HOOK_WriteProcessMemory);
     BOOL ret = orig(proc, base, buf, size, written);
     if (action >= JAIL_LOG) {
+        DWORD saved_err = GetLastError();
+        tls_set_in_hook(1);
         char log_buf[256];
-        StringCchPrintfA(log_buf, sizeof(log_buf), "WriteProcessMemory(proc=0x%I64X, addr=0x%I64X, %I64u bytes) -> %s",
-            (UINT64)(UINT_PTR)proc, (UINT64)(UINT_PTR)base, (UINT64)size, ret ? "TRUE" : "FALSE");
+        StringCchPrintfA(log_buf, sizeof(log_buf), "WriteProcessMemory(proc=0x%I64X, pid=%u, addr=0x%I64X, %I64u bytes) -> %s",
+            (UINT64)(UINT_PTR)proc, pid, (UINT64)(UINT_PTR)base, (UINT64)size, ret ? "TRUE" : "FALSE");
         int log_len = (int)strlen(log_buf);
         IPC_MSG_HEADER msg = {0};
         msg.msg_type = MSG_LOG_TEXT;
@@ -341,6 +346,11 @@ static BOOL WINAPI hook_WriteProcessMemory(HANDLE proc, LPVOID base, LPCVOID buf
         msg.ret_addr = (UINT64)_ReturnAddress();
         msg.extra_len = (DWORD)log_len + 1;
         IpcClientSend(&g_ipc, &msg, log_buf, msg.extra_len);
+        if (ret && size > 0)
+            RemoraSendBuffer(HOOK_WriteProcessMemory, BUFFER_INPUT, buf,
+                size > 0xFFFFFFFF ? 0xFFFFFFFF : (DWORD)size);
+        tls_set_in_hook(0);
+        SetLastError(saved_err);
     }
     return ret;
 }

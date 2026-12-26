@@ -464,6 +464,10 @@ void *EatHookSetOriginal(DWORD hook_id, void *addr) {
     return g_originals[hook_id];
 }
 
+void *EatHookGetPoolBase(void) {
+    return g_pool.pool_base;
+}
+
 DWORD EatHookGetCount(void) {
     return g_pool.next_slot;
 }
