@@ -1,0 +1,14 @@
+; Remora offset / signature hooks (remora_hooks.ini)
+; Hooks an internal (non-exported) function; captures its register arguments
+; (max 4) and the caller, then continues into the function unchanged.
+; Put this file next to hookdll.dll, or point REMORA_HOOKS at it.
+;
+; By module + offset (RVA). Module empty / "exe" / "main" = the target itself:
+;   exe+0x1AC30            name=sign      args=2
+;   mydll.dll+0x4F10       name=verify    args=3
+;
+; By byte signature (?? = wildcard). Scans the module's executable memory:
+;   exe:sig=48 89 5C 24 ?? 57 48 83 EC   name=sign   args=2
+;
+; args= how many register arguments to log (0..4). name= label shown in the log.
+; Lines starting with ; or # are comments.

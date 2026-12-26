@@ -84,3 +84,24 @@ Tek tek alarmlar ("şurada VirtualAlloc X") analiste az şey söyler. Motor bunl
 **Kör nokta:** Depoyu handle ile açıp alt anahtarı göreli adla oluşturan program, logda yalnızca `<parmak izi>` bırakır; depo yolu görünmediği için rogue-CA bu durumda yakalanmaz.
 
 Bulgulara menüden **Görünüm → Davranış Raporu**, asistandan `detect` aracıyla ulaşılır.
+
+# Offset / imza tabanlı hook (config ile): ne, neden
+
+Remora şimdiye dek yalnızca API *adıyla* hook koyuyordu. İç (export edilmeyen) bir fonksiyonu, örneğin lisans/imza üreten `sign`'i, adıyla yakalayamazsın. Bu aşama onu adrese veya bayt imzasına göre yakalar.
+
+`remora_hooks.ini` (hookdll.dll yanında veya `REMORA_HOOKS` yolunda) her satırda bir hook:
+- `exe+0x1AC30 name=sign args=2` — modül+offset (RVA)
+- `exe:sig=48 89 5C 24 ?? 57 name=sign args=2` — bayt imzası, `??` joker
+
+| Tasarım kararı | Neden |
+|---|---|
+| İç fonksiyona inline hook (mevcut motor + trampoline) | Export yok; giriş baytlarını `jmp` ile üretilen stub'a çeviririz |
+| Stub yalnızca 4 register argümanını ve çağıranı yakalar | x64'te ilk 4 argüman register'da; stack argümanı ve dönüş değeri v1'de yok |
+| Önce hook kurulur, sonra stub gerçek trampoline ile yazılır | Trampoline adresi ancak kurulumdan sonra bilinir; sabit ofsetle yamalamak kırılgandı |
+| İmza modülün yalnızca çalıştırılabilir sayfalarında aranır | Veri bölümlerindeki rастlantısal eşleşmeleri eler |
+| Üretilen stub belleği host'a "OwnMemory" diye bildirilir | Gizli kod taraması kendi stub'ımızı zararlı sanmasın |
+| Offset olayları `HOOK_COUNT` sentinel id'siyle gönderilir | Yeni enum/jail girdisi gerektirmez; host zaten modül+RVA ve metni gösterir |
+
+**Kısıt:** Fonksiyon paketli ve OEP'den sonra açılıyorsa, init anında modül/bayt bulunamayabilir. Config çözülemezse diag'da "could not resolve" yazar.
+
+Doğrulama: export edilmeyen `check_version(nonce, isim, flag)` fonksiyonu hem offset hem joker imzayla yakalandı; `arg0=0xAABBCCDD, arg2=0x7` doğru çıktı ve hedefin sonucu değişmedi.

@@ -278,6 +278,7 @@ static void install_bootstrap_hooks(void) {
 
 extern void RegisterAllHookHandlers(void);
 
+void send_diag_ex(const char *text);
 static void send_diag(const char *text) {
     IPC_MSG_HEADER msg = {0};
     msg.msg_type = MSG_DLL_LOADED;
@@ -285,6 +286,8 @@ static void send_diag(const char *text) {
     msg.extra_len = len;
     IpcClientSend(&g_ipc, &msg, text, len);
 }
+
+void send_diag_ex(const char *text) { send_diag(text); }
 
 static void hook_already_loaded_dlls(void) {
     const char *target_dlls[] = {
@@ -400,6 +403,11 @@ static void HookInit(void) {
     {
         extern void HandleTableInitStdHandles(void);
         HandleTableInitStdHandles();
+    }
+
+    {
+        extern void InstallOffsetHooks(void);
+        InstallOffsetHooks();
     }
 
     IPC_MSG_HEADER ready = {0};

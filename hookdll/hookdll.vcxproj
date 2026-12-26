@@ -79,6 +79,7 @@
     <ClCompile Include="hook_http.c" />
     <ClCompile Include="hook_crypto.c" />
     <ClCompile Include="hook_tls.c" />
+    <ClCompile Include="hook_offset.c" />
     <ClCompile Include="hook_module.c" />
     <ClCompile Include="jail_eval.c" />
     <ClCompile Include="..\common\ipc_client.c" />
