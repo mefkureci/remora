@@ -6,6 +6,12 @@
 
 ## Setup
 
+Double-click `install_assistant.bat`. It builds the release version if `bin\Release` is missing, then registers the MCP server with Claude Code and Claude Desktop. `install_assistant.bat --remove` undoes the registration.
+
+From a shell, `remora.cmd` runs the same tools: `remora start`, `remora status`, `remora --help`.
+
+Manual setup:
+
 1. Build Remora (`build.bat` or `build.bat release`).
 2. Register the server with your MCP client, for example:
 
