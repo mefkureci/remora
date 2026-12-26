@@ -60,3 +60,27 @@ Bulgu kanıt değildir: .NET ve tarayıcılar gibi çalışırken kod üreten pr
 | API adları, argümanlar ve asistan kanalı çevrilmez | Belgelerde aranabilir kalsın, betikler dile göre bozulmasın |
 
 `%s`, `%u` gibi alanların sırası ve türü çeviride aynı kalmalıdır; yoksa program çökebilir.
+
+# Davranış dedektörü + kural motoru: ne, neden
+
+Tek tek alarmlar ("şurada VirtualAlloc X") analiste az şey söyler. Motor bunları birbirini destekleyen sinyaller olarak toplayıp tek bir adlandırılmış bulgu üretir.
+
+| Bulgu | Hangi sinyaller | Güven |
+|---|---|---|
+| Başka process'e kod enjeksiyonu | (VirtualAllocEx/WriteProcessMemory) + (CreateRemoteThread/QueueUserAPC) | yüksek |
+| Sahte kök sertifika / HTTPS araya girme | Trust deposuna sertifika yazma + TLS/ağ | TLS varsa yüksek, yoksa orta |
+| Çalışırken açılma (unpack) | çalıştırılabilir VirtualAlloc + VirtualProtect RX/RWX | orta |
+| Dropper | Temp/AppData'ya dosya + child process | orta |
+| Otomatik başlatma | Run/RunOnce/Services anahtarına yazma | orta |
+| Fidye benzeri | çok şifreleme + çok dosya yazma (+ silme) | silme varsa yüksek |
+| Şifreleyip gönderme | şifreleme + ağ | orta |
+
+| Tasarım kararı | Neden |
+|---|---|
+| Rogue-CA yalnızca `...\ROOT\Certificates\<parmak izi>` alt anahtarını yakalar | Normal TLS doğrulaması `...\Root\Certificates` **kapsayıcısını** zaten açar; bunu kurulumdan ayıran şey, altında parmak izi anahtarının oluşturulmasıdır. Yoksa her TLS yapan program yanlış alarm verirdi |
+| Enjeksiyon için yazma **ve** çalıştırma birlikte aranır | Yalnız bellek yazma tek başına zararlı değildir |
+| Bulgular güvene göre sıralanır, "kanıt değil ipucu"dur | .NET/tarayıcı gibi programlar da benzer API'leri meşru kullanır |
+
+**Kör nokta:** Depoyu handle ile açıp alt anahtarı göreli adla oluşturan program, logda yalnızca `<parmak izi>` bırakır; depo yolu görünmediği için rogue-CA bu durumda yakalanmaz.
+
+Bulgulara menüden **Görünüm → Davranış Raporu**, asistandan `detect` aracıyla ulaşılır.

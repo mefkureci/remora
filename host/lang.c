@@ -268,6 +268,17 @@ static const struct { const wchar_t *en, *tr; } g_tr[] = {
     { L"Process termination (TerminateProcess called)", L"Process sonlandırma (TerminateProcess çağrıldı)" },
     { L"Encrypt-then-exfil pattern (high crypto + network activity)", L"Şifreleyip dışarı gönderme örüntüsü (yoğun kripto + ağ)" },
     { L"%d / %d strings", L"%d / %d metin" },
+    { L"high", L"yüksek" },
+    { L"medium", L"orta" },
+    { L"low", L"düşük" },
+    { L"Code injection into another process", L"Başka process'e kod enjeksiyonu" },
+    { L"Rogue root certificate / HTTPS interception prep", L"Sahte kök sertifika / HTTPS araya girme hazırlığı" },
+    { L"Runtime unpacking (allocate-then-execute)", L"Çalışırken açılma (bellek ayır-sonra-çalıştır)" },
+    { L"Dropper (writes a file to a temp path and runs it)", L"Dropper (temp'e dosya yazıp çalıştırır)" },
+    { L"Autostart persistence (Run/Services key)", L"Otomatik başlatma ile kalıcılık (Run/Services anahtarı)" },
+    { L"Ransomware-like file encryption", L"Fidye yazılımı benzeri dosya şifreleme" },
+    { L"Encrypt-then-send (possible data exfiltration)", L"Şifreleyip gönderme (olası veri sızdırma)" },
+    { L"Terminates other processes", L"Başka process'leri sonlandırır" },
 };
 #define TR_COUNT (int)(sizeof(g_tr) / sizeof(g_tr[0]))
 

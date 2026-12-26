@@ -31,6 +31,7 @@
 #include "control.h"
 #include "memscan.h"
 #include "modmap.h"
+#include "detect.h"
 #include <stddef.h>
 #include "dasmWnd/dasm_decode.h"
 
@@ -1855,6 +1856,24 @@ static void ControlExecute(ControlRequest *req) {
     if (strcmp(cmd, "apis") == 0)   { CtlApis(sb); return; }
     if (strcmp(cmd, "rules") == 0)  { CtlRules(sb); return; }
     if (strcmp(cmd, "report") == 0) { CtlReport(sb); return; }
+    if (strcmp(cmd, "detect") == 0) {
+        DetectFinding fnd[DETECT_MAX_FINDINGS];
+        int fn = DetectRun(&g_summary, fnd, DETECT_MAX_FINDINGS);
+        SbAppend(sb, "{\"ok\":true,\"findings\":[");
+        for (int i = 0; i < fn; i++) {
+            SbFmt(sb, "%s{\"id\":\"%s\",\"confidence\":\"%s\",\"title\":",
+                i ? "," : "", fnd[i].id, DetectConfidenceName(fnd[i].confidence));
+            SbJson(sb, fnd[i].title);
+            SbAppend(sb, ",\"evidence\":[");
+            for (int e = 0; e < fnd[i].evidence_count; e++) {
+                if (e) SbAppend(sb, ",");
+                SbJson(sb, fnd[i].evidence[e]);
+            }
+            SbAppend(sb, "]}");
+        }
+        SbAppend(sb, "]}");
+        return;
+    }
     if (strcmp(cmd, "events") == 0) {          /* since, max, api, type */
         DWORD max = strtoul(f[2], NULL, 10);
         SbFmt(sb, "{\"ok\":true,\"state\":\"%s\",", CtlState());

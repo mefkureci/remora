@@ -3,6 +3,8 @@
 #include <string.h>
 #include <ctype.h>
 #include "summary.h"
+#include "detect.h"
+#include "lang.h"
 #include "hook_defs.h"
 #include "jail_defs.h"
 
@@ -640,6 +642,19 @@ BOOL SummaryRenderText(SummaryAccumulator *acc, const char *target_name, DWORD t
     if (acc->blocked_count > 0)
         fprintf(out, " (%u logged, %u blocked)", acc->total_calls - acc->blocked_count, acc->blocked_count);
     fprintf(out, "\n");
+
+    {
+        DetectFinding fnd[DETECT_MAX_FINDINGS];
+        int fn = DetectRun(acc, fnd, DETECT_MAX_FINDINGS);
+        if (fn > 0) {
+            fprintf(out, "\n--- Correlated Findings (%d) ---\n", fn);
+            for (int i = 0; i < fn; i++) {
+                fprintf(out, "  [%s] %s\n", DetectConfidenceName(fnd[i].confidence), fnd[i].title);
+                for (int e = 0; e < fnd[i].evidence_count; e++)
+                    fprintf(out, "      - %s\n", fnd[i].evidence[e]);
+            }
+        }
+    }
 
     if (acc->file_count > 0) {
         int cat_calls = 0;

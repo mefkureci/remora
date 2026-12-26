@@ -2,6 +2,7 @@
 #define SUMMARY_H
 
 #include <windows.h>
+#include <stdio.h>
 #include "ipc_common.h"
 #include "hook_defs.h"
 

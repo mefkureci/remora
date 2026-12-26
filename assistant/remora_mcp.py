@@ -225,6 +225,7 @@ TOOLS = {
     "search_memory": (search_memory, "Find text (ASCII and UTF-16) or hex bytes in the target's memory; first 100 hits.", {"text": S, "hex": S}, []),
     "disassemble": (lambda address, count=20: send("disasm", address, count), "Disassemble instructions at an address.", {"address": S, "count": I}, ["address"]),
     "report": (lambda: send("report")["report"], "Text summary of files, registry, network, crypto and suspicious behaviour.", {}, []),
+    "detect": (lambda: send("detect")["findings"], "Correlated behaviour findings (injection, rogue-CA, unpacking, dropper, persistence, ransomware, exfiltration), most confident first. Leads, not proof.", {}, []),
     "quit": (lambda: send("quit"), "Close Remora (also kills the target).", {}, []),
 }
 

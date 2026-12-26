@@ -5,6 +5,7 @@
 #include <string.h>
 #include "lang.h"
 #include "sandbox_report.h"
+#include "detect.h"
 #include "summary.h"
 #include "hook_defs.h"
 
@@ -94,6 +95,21 @@ static void sr_render(void) {
         sr_append("\n--- Suspicious Indicators ---\n", SR_COLOR_WARN);
         for (int i = 0; i < acc->suspicious_count; i++)
             sr_appendf(SR_COLOR_WARN, "  [!] %s\n", T(acc->suspicious[i]));
+    }
+
+    {
+        DetectFinding fnd[DETECT_MAX_FINDINGS];
+        int fn = DetectRun(acc, fnd, DETECT_MAX_FINDINGS);
+        if (fn > 0) {
+            sr_appendf(SR_COLOR_WARN, "\n--- Correlated Findings (%d) ---\n", fn);
+            for (int i = 0; i < fn; i++) {
+                COLORREF c = fnd[i].confidence == DETECT_HIGH ? SR_COLOR_BLOCKED :
+                             fnd[i].confidence == DETECT_MEDIUM ? SR_COLOR_WARN : SR_COLOR_DIM;
+                sr_appendf(c, "  [%s] %s\n", T(DetectConfidenceName(fnd[i].confidence)), T(fnd[i].title));
+                for (int e = 0; e < fnd[i].evidence_count; e++)
+                    sr_appendf(SR_COLOR_DIM, "      - %s\n", T(fnd[i].evidence[e]));
+            }
+        }
     }
 
     if (acc->file_count > 0) {

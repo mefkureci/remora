@@ -9,6 +9,7 @@ Win64 API monitor that hooks a target process using Export Address Table (EAT) a
 - **Three-tier hooking** -- bootstrap via LdrLoadDll inline patch, IAT patching for imports, EAT patching for dynamic resolution
 - **80+ monitored APIs** -- file, process, memory, registry, network, HTTP, TLS (Schannel), certificate, signature and crypto operations
 - **Data capture** -- sent and received socket data, TLS plaintext, hash inputs and keys, shown as hex + ASCII (Config -> Buffer Capture)
+- **Behaviour findings** -- correlates API activity into named leads (code injection, rogue root CA, runtime unpacking, dropper, persistence, ransomware, exfiltration); View -> Sandbox Report or the assistant's `detect`
 - **Hidden code scan** -- finds injected or unpacked programs that belong to no module, also in processes the target wrote into
 - **English and Turkish interface** -- follows the Windows language; change it in Config -> Language
 - **Assistant control** -- optional local control channel and MCP server, see [docs/ASSISTANT.md](docs/ASSISTANT.md)

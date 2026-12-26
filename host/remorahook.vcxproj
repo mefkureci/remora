@@ -69,6 +69,7 @@
   <ItemGroup>
     <ClCompile Include="main.c" />
     <ClCompile Include="control.c" />
+    <ClCompile Include="detect.c" />
     <ClCompile Include="lang.c" />
     <ClCompile Include="logger.c" />
     <ClCompile Include="memscan.c" />
