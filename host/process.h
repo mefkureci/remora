@@ -18,6 +18,8 @@ typedef struct {
     DWORD  image_size;
     BYTE ep_orig[4];
     char exe_path[MAX_PATH];
+    BOOL is_wow64;   /* TRUE: 32-bit target running under WOW64 on this 64-bit host */
+    BOOL is_pe32;    /* TRUE: target image is PE32 (32-bit), FALSE: PE32+ (64-bit) */
 } TargetProcess;
 
 BOOL ProcessCreate(TargetProcess *proc, const char *exe_path, const char *args);

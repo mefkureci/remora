@@ -1,5 +1,6 @@
 #include "process.h"
 #include "logger.h"
+#include "../common/pe_defs.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -112,7 +113,6 @@ BOOL ProcessPatchEntryPoint(TargetProcess *proc) {
     SIZE_T rd;
     UINT_PTR base = 0;
 
-    PROCESS_BASIC_INFORMATION pbi;
     typedef NTSTATUS (NTAPI *fn_NtQueryInformationProcess)(HANDLE, ULONG, PVOID, ULONG, PULONG);
     fn_NtQueryInformationProcess pNtQIP = (fn_NtQueryInformationProcess)
         GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtQueryInformationProcess");
@@ -122,21 +122,55 @@ BOOL ProcessPatchEntryPoint(TargetProcess *proc) {
         return FALSE;
     }
 
-    NTSTATUS st = pNtQIP(proc->hProcess, 0, &pbi, sizeof(pbi), NULL);
-    if (st != 0) {
-        LoggerAppendFmt(LOG_COLOR_BLOCK, "[!] OEP-patch: NtQIP failed (NTSTATUS 0x%08X)\n", (unsigned)st);
-        return FALSE;
-    }
+    BOOL is_wow64 = FALSE;
+    IsWow64Process(proc->hProcess, &is_wow64);
+    proc->is_wow64 = is_wow64;
 
-    if (!ReadProcessMemory(proc->hProcess, (BYTE *)pbi.PebBaseAddress + 0x10,
-                           &base, sizeof(base), &rd)) {
-        LoggerAppendFmt(LOG_COLOR_BLOCK, "[!] OEP-patch: RPM PEB.ImageBaseAddress failed (PEB=%p, err=%u)\n",
-            pbi.PebBaseAddress, GetLastError());
-        return FALSE;
+    if (is_wow64) {
+        /* 32-bit target running under WOW64 on this 64-bit host: the
+         * process's "native" PEB (what ProcessBasicInformation points at)
+         * is a 64-bit PEB that does NOT carry the target's real image
+         * base. ProcessWow64Information instead returns the address of
+         * the target's actual 32-bit PEB (PEB32); in that structure
+         * ImageBaseAddress is a 4-byte pointer at offset 0x8 (vs offset
+         * 0x10 for the 8-byte pointer in the native/64-bit PEB below). */
+        ULONG_PTR peb32_addr = 0;
+        NTSTATUS st = pNtQIP(proc->hProcess, ProcessWow64Information,
+                             &peb32_addr, sizeof(peb32_addr), NULL);
+        if (st != 0 || peb32_addr == 0) {
+            LoggerAppendFmt(LOG_COLOR_BLOCK,
+                "[!] OEP-patch: ProcessWow64Information failed (NTSTATUS 0x%08X, peb32=0x%p)\n",
+                (unsigned)st, (void *)peb32_addr);
+            return FALSE;
+        }
+
+        DWORD base32 = 0;
+        if (!ReadProcessMemory(proc->hProcess, (void *)(peb32_addr + 0x8),
+                               &base32, sizeof(base32), &rd)) {
+            LoggerAppendFmt(LOG_COLOR_BLOCK,
+                "[!] OEP-patch: RPM PEB32.ImageBaseAddress failed (peb32=0x%p, err=%u)\n",
+                (void *)peb32_addr, GetLastError());
+            return FALSE;
+        }
+        base = base32;
+    } else {
+        PROCESS_BASIC_INFORMATION pbi;
+        NTSTATUS st = pNtQIP(proc->hProcess, 0, &pbi, sizeof(pbi), NULL);
+        if (st != 0) {
+            LoggerAppendFmt(LOG_COLOR_BLOCK, "[!] OEP-patch: NtQIP failed (NTSTATUS 0x%08X)\n", (unsigned)st);
+            return FALSE;
+        }
+
+        if (!ReadProcessMemory(proc->hProcess, (BYTE *)pbi.PebBaseAddress + 0x10,
+                               &base, sizeof(base), &rd)) {
+            LoggerAppendFmt(LOG_COLOR_BLOCK, "[!] OEP-patch: RPM PEB.ImageBaseAddress failed (PEB=%p, err=%u)\n",
+                pbi.PebBaseAddress, GetLastError());
+            return FALSE;
+        }
     }
 
     if (base == 0) {
-        LoggerAppend("[!] OEP-patch: PEB.ImageBaseAddress is NULL\n", LOG_COLOR_BLOCK);
+        LoggerAppend("[!] OEP-patch: image base is NULL\n", LOG_COLOR_BLOCK);
         return FALSE;
     }
 
@@ -146,26 +180,27 @@ BOOL ProcessPatchEntryPoint(TargetProcess *proc) {
         return FALSE;
     }
 
-    IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)headers;
-    if (dos->e_magic != IMAGE_DOS_SIGNATURE) {
-        LoggerAppendFmt(LOG_COLOR_BLOCK, "[!] OEP-patch: bad DOS signature 0x%04X at base 0x%llX\n",
-            dos->e_magic, (unsigned long long)base);
-        return FALSE;
-    }
-    if (dos->e_lfanew < 0 || (DWORD)dos->e_lfanew + sizeof(IMAGE_NT_HEADERS64) > sizeof(headers)) {
-        LoggerAppendFmt(LOG_COLOR_BLOCK, "[!] OEP-patch: e_lfanew out of range (%d)\n", dos->e_lfanew);
+    PeInfo pe;
+    if (!PeParseHeaders(headers, (DWORD)rd, &pe)) {
+        LoggerAppendFmt(LOG_COLOR_BLOCK, "[!] OEP-patch: not a recognizable PE at base 0x%llX\n",
+            (unsigned long long)base);
         return FALSE;
     }
 
-    IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(headers + dos->e_lfanew);
-    if (nt->Signature != IMAGE_NT_SIGNATURE) {
-        LoggerAppendFmt(LOG_COLOR_BLOCK, "[!] OEP-patch: bad NT signature 0x%08X\n", (unsigned)nt->Signature);
+    if ((BOOL)is_wow64 != pe.is_pe32) {
+        /* A 32-bit (WOW64) process must have a PE32 optional header and
+         * vice versa; a mismatch means we misread something upstream --
+         * better to abort than patch the wrong offset into live code. */
+        LoggerAppendFmt(LOG_COLOR_BLOCK,
+            "[!] OEP-patch: bitness mismatch (WOW64=%d, PE32=%d) -- aborting\n",
+            is_wow64, pe.is_pe32);
         return FALSE;
     }
+    proc->is_pe32 = pe.is_pe32;
 
     proc->image_base = base;
-    proc->image_size = nt->OptionalHeader.SizeOfImage;
-    proc->ep_addr = base + nt->OptionalHeader.AddressOfEntryPoint;
+    proc->image_size = pe.size_of_image;
+    proc->ep_addr = base + pe.entry_point_rva;
 
     if (!ReadProcessMemory(proc->hProcess, (void *)proc->ep_addr,
                            proc->ep_orig, 4, &rd)) {
